@@ -62,7 +62,7 @@ OWASP Top 10 and API Top 10 covered: A01/API1/API5 (no IDOR, role only server-si
 
 ## Verdict
 **OK with mitigations.** No blocking flaw; the design is sound if these are built:
-- SEC-1: Add nginx `limit_req` (for example 5 r/s per IP, burst 10) on `/api/auth/login` and `/register`, returning 429 `Too many requests` (in api.md errors; gateway-level, built in T11). If the owner declines, record R3 as an explicit risk acceptance at the gate.
+- SEC-1: Add nginx `limit_req` (for example 5 r/s per client IP per nginx replica, burst 10) on `/api/auth/login` and `/register`, returning 429 `Too many requests` (in api.md errors; gateway-level, built in T11). If the owner declines, record R3 as an explicit risk acceptance at the gate.
 - SEC-2: Startup check requires `JWT_SECRET` of at least 32 bytes and rejects obvious placeholders (blank, `changeme`, repeated single character); never log it. Decoder and encoder both pinned to HS256; require `exp`, non-blank `sub`, and `roles` limited to `CUSTOMER`/`ADMIN`. Tests for `alg=none`, wrong key, expired.
 - SEC-3: Registration rejects the configured `ADMIN_USERNAME` with the normal 409. Seeder, when the key exists without role `ADMIN`, logs a WARN `admin_seed` outcome `conflict` (not "skipped").
 - SEC-4: Register builds the user from `username` and `password` only; test that `roles:["ADMIN"]` yields `CUSTOMER`.

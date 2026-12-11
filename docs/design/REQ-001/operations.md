@@ -6,7 +6,7 @@ Option A (README), ADR-0001, ADR-0002. Dated 2026-12-11.
 
 ## Work to build
 - OPS-1: `auth-service/Dockerfile` (copy of `cart-service/Dockerfile`), module in root `pom.xml`, `auth-service` added to the service loop in `deploy.ps1` and in `.github/workflows/ci-cd.yml` image build (AC-17).
-- OPS-2: `k8s/shopkube.yaml`: auth-service Deployment + Service (1 replica, probes, 100m/256-512Mi); Redis change: `strategy: Recreate`, 1 Gi PVC `redis-data` mounted at `/data`, the password is written from Secret `redis-auth` to a config file on an in-memory `emptyDir` and loaded with `redis-server --include <file>` (not argv), by `sh -c 'printf "requirepass %s\n" "$REDIS_PASSWORD" > /run/redis/auth.conf && exec redis-server --include /run/redis/auth.conf --appendonly yes --appendfsync everysec'` (see `k8s/shopkube.yaml`, T10); readiness probe and `redis-cli` use `REDISCLI_AUTH`. Built in T10.
+- OPS-2: `k8s/shopkube.yaml`: auth-service Deployment + Service (1 replica, probes, 100m/256-512Mi); Redis change: `strategy: Recreate`, 1 Gi PVC `redis-data` mounted at `/data`, the password is written from Secret `redis-auth` to a config file on an in-memory `emptyDir` and loaded with `redis-server --include <file>` (not argv); see `k8s/shopkube.yaml` for the exact command (T10); readiness probe and `redis-cli` use `REDISCLI_AUTH`. Built in T10.
 - OPS-3: `frontend/nginx.conf`: `location /api/auth` with the same rewrite and `proxy_pass http://auth-service:8080;` (AC-16). Add `client_max_body_size 1k;` in that location.
 - OPS-4: `cart-service` `application.properties`: `spring.data.redis.password=${REDIS_PASSWORD:}`; cart Deployment env `REDIS_PASSWORD` from Secret `redis-auth`.
 - OPS-5: auth-service `application.properties` with env-backed settings below, `server.tomcat.max-http-form-post-size`/max request size 1 KB, Redis timeout 2 s, actuator exposure limited to `health,metrics` (REL-7) with probes enabled. The security chain permits `/actuator/health/**` and `/actuator/metrics/**` (cluster-internal only; nginx never routes `/actuator`) and denies all other `/actuator/**`.
@@ -71,12 +71,12 @@ Create: `kubectl -n shopkube create secret generic auth-secrets --from-literal=J
   - Redis restart: AOF replay (`appendfsync everysec`) loses at most about 1 s of writes.
   - Wrong or missing Secret: pod fails fast with a clear log (AC-13).
   - Rotated `JWT_SECRET`: all tokens invalid (accepted); `usernameHash` changes, so R3 correlation restarts.
-- Backups and restore: none automatic. Manual: `kubectl -n shopkube exec deploy/redis -- sh -c 'redis-cli -a "$REDIS_PASSWORD" --scan --pattern "auth:user:*"'` for a key list, and copy `/data/appendonlydir` with `kubectl cp`. Minikube delete destroys the PVC (accepted for local).
+- Backups and restore: none automatic. Manual: `kubectl -n shopkube exec deploy/redis -- sh -c 'redis-cli --scan --pattern "auth:user:*"'` (the pod sets `REDISCLI_AUTH`; never pass the password with `-a`) for a key list, and copy `/data/appendonlydir` with `kubectl cp`. Minikube delete destroys the PVC (accepted for local).
 - RPO / RTO: RPO about 1 s on crash, 0 on clean restart; RTO under 60 s pod, about 2 min Redis.
 - Runbook:
   - R1 not ready: `kubectl -n shopkube describe pod -l app=auth-service`. `CreateContainerConfigError`: a Secret is missing, create it, then `kubectl rollout restart deploy/auth-service`.
   - R2 503: `kubectl -n shopkube get pod -l app=redis`, check `logs deploy/redis`, check PVC bound. Wrong password in a Secret: fix it and restart redis, auth-service and cart-service together.
-  - R3 guessing: find the pattern in logs by usernameHash; nginx `limit_req` (5 r/s per IP, burst 10, 429) is the gateway-level mitigation, not in-service; for distributed guessing block at the network or take the service down: `kubectl scale deploy/auth-service --replicas=0`.
+  - R3 guessing: find the pattern in logs by usernameHash; nginx `limit_req` (5 r/s per client IP per nginx replica, burst 10, 429) is the gateway-level mitigation, not in-service; for distributed guessing block at the network or take the service down: `kubectl scale deploy/auth-service --replicas=0`.
   - R4 startup refused: `JWT_SECRET` unset, under 32 bytes or a placeholder; recreate the Secret and restart.
   - R5 memory: check `redis-cli info memory`; raise the limit in the manifest.
   - Rollback: delete auth-service Deployment, revert nginx route and cart property; keep or delete `auth:user:*` keys.
