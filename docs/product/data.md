@@ -5,4 +5,9 @@ Specs add new fields here in the Requirements stage. Sensitivity: public / inter
 
 | Entity | Field | Type | Required | Rules | Sensitivity | Owner | Retention | Added by |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-|  |  |  |  |  |  |  |  |  |
+| User | username | string | yes | 3-32 chars, unique, lower-cased | PII | auth-service | Until account deleted (no deletion in REQ-001) | REQ-001 |
+| User | passwordHash | string (BCrypt) | yes | Never returned or logged | secret | auth-service | As above | REQ-001 |
+| User | roles | set of CUSTOMER / ADMIN | yes | Register gives CUSTOMER; ADMIN only by seed | internal | auth-service | As above | REQ-001 |
+| User | createdAt | string (ISO-8601 UTC) | yes | Set at creation, never updated; informational | internal | auth-service | As above | REQ-001 |
+| User (storage) | Redis key `auth:user:<username>` | JSON string | yes | One key per user, created with `SET NX`; no TTL; value under 512 B | PII | auth-service | As above | REQ-001 |
+| JWT (not stored) | sub, roles, iat, exp | HS256 token | n/a | Returned by login only; `exp` = `iat` + 1 h; never logged | secret while valid | auth-service | 1 hour | REQ-001 |

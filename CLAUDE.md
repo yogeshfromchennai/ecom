@@ -36,3 +36,23 @@ Read the ones listed for you before you start (`sdlc next` lists them per agent;
 - Humans approve every gate. Use the `sdlc` CLI to record progress; never edit `.sdlc/state/` by hand.
 - Existing code: small PRs only. If the area has no tests, write characterization tests first. Match the patterns already in the file you are changing.
 <!-- agentic-sdlc:end -->
+
+## Code graph (Potpie)
+
+This repo has a Potpie context graph (pot `ecom`, Neo4j backend). The `potpie` CLI is allowed for every agent.
+Use it to find context before searching files by hand; fall back to Grep/Glob if a `potpie` call fails, and never block on it.
+
+| When | Command |
+|---|---|
+| Start of any design, planning, coding, review or test task | `potpie resolve "<REQ-xxx title or task>"` |
+| Narrow follow-up (a service, flow, decision, convention) | `potpie search "<query>"` |
+| Where a class, method or Angular component is defined | `potpie code symbols <Name>` |
+| Definitions and line ranges in one file | `potpie code outline <path>` |
+| Text or path lookup across the repo | `potpie code search "<text>"` |
+| Which services, APIs or datastores an entity connects to | `potpie graph search-entities "<name>"` |
+
+Write to the graph only for durable facts, after the work is verified:
+- Doc writer and integration verifier: record new or changed services, API contracts, datastores and deploy facts
+  with the `potpie-graph` skill (`potpie graph propose` then `potpie graph commit --verify`).
+- Any agent: record a reusable project decision or convention with `potpie record --type <type> --summary "<summary>"`.
+- Never record secrets, passwords, tokens or personal data in the graph.

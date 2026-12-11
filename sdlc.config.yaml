@@ -27,6 +27,10 @@ integrations:
   status_checks: true
   hosts: [claude]
   ci: github-actions
+  code_graph:            # Potpie context graph (Neo4j backend); see CLAUDE.md "Code graph"
+    tool: potpie
+    pot: ecom
+    commands: [potpie]   # agents may run these headless
 stages:
   requirements:
     enabled: true
