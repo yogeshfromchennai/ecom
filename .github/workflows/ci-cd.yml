@@ -61,8 +61,14 @@ jobs:
       - name: Build images inside minikube
         run: |
           eval $(minikube -p minikube docker-env)
+          set -o pipefail
           for svc in product-service cart-service order-service frontend; do
-            docker build -t shopkube/$svc:1.0 ./$svc
+            if ! docker build --progress=plain -t shopkube/$svc:1.0 ./$svc 2>&1 | tee build-$svc.log; then
+              # Surface the tail of the failing build as an annotation (visible without opening the log)
+              msg=$(tail -n 40 build-$svc.log | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+              echo "::error title=docker build $svc failed::$msg"
+              exit 1
+            fi
           done
       - name: Deploy
         run: |
