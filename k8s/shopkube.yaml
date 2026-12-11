@@ -23,9 +23,10 @@ spec:
             - -c
             - >-
               umask 077 &&
-              printf 'requirepass %s\n' "$REDIS_PASSWORD" > /run/redis-auth/redis-auth.conf &&
+              printf 'requirepass "%s"\n' "$REDIS_PASSWORD" > /run/redis-auth/redis-auth.conf &&
+              unset REDIS_PASSWORD REDISCLI_AUTH &&
               exec redis-server --appendonly yes --appendfsync everysec
-              --maxmemory 96mb --maxmemory-policy noeviction
+              --maxmemory 64mb --maxmemory-policy noeviction
               --include /run/redis-auth/redis-auth.conf
           env:
             - name: REDIS_PASSWORD
@@ -138,6 +139,7 @@ spec:
   template:
     metadata: { labels: { app: auth-service } }
     spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001 }
       containers:
         - name: app
           image: shopkube/auth-service:1.0
