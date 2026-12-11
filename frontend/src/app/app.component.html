@@ -1,0 +1,53 @@
+<header>
+  <h1>🛒 ShopKube</h1>
+  <span class="meta">Angular · Spring Boot microservices · Kubernetes</span>
+  <label class="user">Shopper:
+    <input [(ngModel)]="user" (change)="onUserChange()">
+  </label>
+</header>
+
+<main>
+  <section class="grid">
+    @for (p of products(); track p.id) {
+      <div class="card">
+        <div class="emoji">{{ p.emoji }}</div>
+        <div class="name">{{ p.name }}</div>
+        <div class="meta">{{ p.stock }} in stock</div>
+        <div class="price">{{ p.price | currency }}</div>
+        <button [disabled]="p.stock === 0" (click)="add(p)">Add to cart</button>
+      </div>
+    }
+  </section>
+
+  <aside>
+    <div class="card">
+      <h2>Your cart</h2>
+      @for (i of cart().items; track i.productId) {
+        <div class="row">
+          <span>{{ i.emoji }} {{ i.name }} × {{ i.qty }}</span>
+          <span>{{ i.lineTotal | currency }} <button class="link" (click)="remove(i.productId)">✕</button></span>
+        </div>
+      } @empty {
+        <div class="meta">Cart is empty.</div>
+      }
+      <div class="total"><span>Total</span><span>{{ cart().total | currency }}</span></div>
+      <button [disabled]="cart().items.length === 0" (click)="checkout()">Checkout</button>
+      @if (message(); as m) {
+        <div class="msg" [class.ok]="m.ok" [class.err]="!m.ok">{{ m.text }}</div>
+      }
+    </div>
+
+    <div class="card orders">
+      <h2>Your orders</h2>
+      @for (o of orders(); track o.orderId) {
+        <div class="row">
+          <span>#{{ o.orderId }} · {{ o.items.length }} item(s)<br>
+            <span class="meta">{{ o.createdAt }} · pod {{ o.servedBy }}</span></span>
+          <span>{{ o.total | currency }}</span>
+        </div>
+      } @empty {
+        <div class="meta">No orders yet.</div>
+      }
+    </div>
+  </aside>
+</main>

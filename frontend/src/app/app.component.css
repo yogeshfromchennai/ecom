@@ -1,0 +1,22 @@
+header { background: var(--card); border-bottom: 1px solid var(--line); padding: 14px 24px; display: flex; align-items: center; gap: 16px; }
+header h1 { font-size: 20px; margin: 0; }
+.user { margin-left: auto; color: var(--muted); font-size: 14px; }
+.user input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; width: 120px; margin-left: 6px; }
+main { display: grid; grid-template-columns: 1fr 340px; gap: 24px; padding: 24px; max-width: 1200px; margin: auto; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; align-content: start; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.emoji { font-size: 40px; }
+.name { font-weight: 600; margin: 8px 0 4px; }
+.meta { color: var(--muted); font-size: 13px; }
+.price { font-size: 18px; font-weight: 600; margin: 8px 0; }
+button { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 8px 12px; cursor: pointer; font-size: 14px; }
+button:disabled { opacity: .5; cursor: default; }
+button.link { background: none; color: var(--err); padding: 0 4px; }
+h2 { font-size: 16px; margin: 0 0 12px; }
+.row { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.total { font-weight: 700; margin: 12px 0; display: flex; justify-content: space-between; }
+.msg { font-size: 13px; margin-top: 8px; }
+.ok { color: var(--ok); }
+.err { color: var(--err); }
+.orders { margin-top: 16px; }
+@media (max-width: 800px) { main { grid-template-columns: 1fr; } }

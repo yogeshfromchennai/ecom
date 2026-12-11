@@ -1,0 +1,5 @@
+{
+  "/api/products": { "target": "http://localhost:8081", "pathRewrite": { "^/api": "" } },
+  "/api/cart":     { "target": "http://localhost:8082", "pathRewrite": { "^/api": "" } },
+  "/api/orders":   { "target": "http://localhost:8083", "pathRewrite": { "^/api": "" } }
+}

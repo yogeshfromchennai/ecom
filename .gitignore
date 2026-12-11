@@ -1,0 +1,14 @@
+# Maven
+target/
+
+# Angular / Node
+node_modules/
+dist/
+.angular/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

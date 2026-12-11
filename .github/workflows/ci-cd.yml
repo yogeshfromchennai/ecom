@@ -1,0 +1,118 @@
+name: ShopKube CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # 1. Compile and test the three Spring Boot services (Maven aggregator at repo root)
+  backend:
+    name: Backend (Maven)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build all services
+        run: mvn -B verify
+
+  # 2. Build the Angular frontend
+  frontend:
+    name: Frontend (Angular)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --no-audit --no-fund
+      - run: npx ng build --configuration production
+
+  # 3. Deploy everything to a throwaway minikube cluster and run an end-to-end shopping checkout
+  e2e-minikube:
+    name: Deploy to minikube + e2e checkout
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start minikube
+        uses: medyagh/setup-minikube@latest
+        with:
+          cpus: 2
+          memory: 6000m
+      - name: Build images inside minikube
+        run: |
+          eval $(minikube -p minikube docker-env)
+          for svc in product-service cart-service order-service frontend; do
+            docker build -t shopkube/$svc:1.0 ./$svc
+          done
+      - name: Deploy
+        run: |
+          kubectl apply -f k8s/shopkube.yaml
+          kubectl -n shopkube rollout status deployment --timeout=300s
+          kubectl -n shopkube get pods,svc
+      - name: End-to-end test (browse, add to cart, checkout)
+        run: |
+          kubectl -n shopkube port-forward svc/frontend 8080:80 >/dev/null 2>&1 &
+          sleep 5
+          set -x
+          curl -fsS http://localhost:8080/ | grep -q "<app-root>"
+          curl -fsS http://localhost:8080/api/products | jq -e 'length == 6'
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+               -d '{"productId":1,"qty":2}' http://localhost:8080/api/cart/ci-user/items | jq -e '.total == 159.98'
+          ORDER=$(curl -fsS -X POST http://localhost:8080/api/orders/ci-user/checkout)
+          echo "$ORDER" | jq -e '.status == "CONFIRMED"'
+          curl -fsS http://localhost:8080/api/products/1 | jq -e '.stock == 23'
+          curl -fsS http://localhost:8080/api/cart/ci-user | jq -e '.items | length == 0'
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl -n shopkube get pods -o wide || true
+          kubectl -n shopkube describe pods || true
+          for d in product-service cart-service order-service frontend; do
+            echo "=== $d ==="; kubectl -n shopkube logs deploy/$d --tail=100 || true
+          done
+
+  # 4. On main only: publish images to GitHub Container Registry
+  publish-images:
+    name: Publish images to GHCR
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [e2e-minikube]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service: [product-service, cart-service, order-service, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Lowercase owner
+        run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          push: true
+          tags: |
+            ghcr.io/${{ env.OWNER }}/shopkube-${{ matrix.service }}:${{ github.sha }}
+            ghcr.io/${{ env.OWNER }}/shopkube-${{ matrix.service }}:latest
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
