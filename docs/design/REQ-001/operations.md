@@ -6,12 +6,12 @@ Option A (README), ADR-0001, ADR-0002. Dated 2026-12-11.
 
 ## Work to build
 - OPS-1: `auth-service/Dockerfile` (copy of `cart-service/Dockerfile`), module in root `pom.xml`, `auth-service` added to the service loop in `deploy.ps1` and in `.github/workflows/ci-cd.yml` image build (AC-17).
-- OPS-2: `k8s/shopkube.yaml`: auth-service Deployment + Service (1 replica, probes, 100m/256-512Mi); Redis change: `strategy: Recreate`, 1 Gi PVC `redis-data` mounted at `/data`, command `sh -c 'exec redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"'`, env from Secret `redis-auth`, exec readiness probe using `REDISCLI_AUTH`.
+- OPS-2: `k8s/shopkube.yaml`: auth-service Deployment + Service (1 replica, probes, 100m/256-512Mi); Redis change: `strategy: Recreate`, 1 Gi PVC `redis-data` mounted at `/data`, the password is written from Secret `redis-auth` to a config file on an in-memory `emptyDir`, loaded with `redis-server --include <file>` (not argv); readiness probe and `redis-cli` use `REDISCLI_AUTH`. Built in T10.
 - OPS-3: `frontend/nginx.conf`: `location /api/auth` with the same rewrite and `proxy_pass http://auth-service:8080;` (AC-16). Add `client_max_body_size 1k;` in that location.
 - OPS-4: `cart-service` `application.properties`: `spring.data.redis.password=${REDIS_PASSWORD:}`; cart Deployment env `REDIS_PASSWORD` from Secret `redis-auth`.
-- OPS-5: auth-service `application.properties` with env-backed settings below, `server.tomcat.max-http-form-post-size`/max request size 1 KB, Redis timeout 2 s, actuator exposure limited to `health,metrics` (REL-7) with probes enabled; nginx never routes `/actuator`.
-- OPS-6: startup checks: refuse to start on missing or under-32-byte `JWT_SECRET` (AC-13); admin seed logs (AC-12, AC-14). Never log values.
-- OPS-7: structured audit log events (table below), with username hash (HMAC-SHA256 keyed from `JWT_SECRET`, truncated; SEC-8) and request id (MDC); no body, header or token logging (AC-8).
+- OPS-5: auth-service `application.properties` with env-backed settings below, `server.tomcat.max-http-form-post-size`/max request size 1 KB, Redis timeout 2 s, actuator exposure limited to `health,metrics` (REL-7) with probes enabled. The security chain permits `/actuator/health/**` and `/actuator/metrics` (cluster-internal only; nginx never routes `/actuator`) and denies all other `/actuator/**`.
+- OPS-6: startup checks: refuse to start on missing, under-32-byte or placeholder `JWT_SECRET` (AC-13, SEC-2; distinct messages, key never echoed); admin seed logs (AC-12, AC-14). Never log values.
+- OPS-7: structured audit log events (table below), with username hash (HMAC-SHA256 keyed from `JWT_SECRET`, truncated; SEC-8; rotating the secret changes the hashes) and request id (MDC); no body, header or token logging (AC-8).
 - OPS-8: Micrometer counters `auth.register{outcome}`, `auth.login{outcome}`, `auth.me.rejected`, timer `auth.bcrypt`; Redis-failure counter `auth.store.errors`.
 - OPS-9: `docs/runbooks` or README section `Secrets`: `kubectl create secret` commands (no values in git) and `.env.example` entries.
 
@@ -42,7 +42,7 @@ flowchart LR
 | `BCRYPT_COST` | 10 (range 10-12) | no | Deployment env |
 | `REDIS_TIMEOUT_MS` | 2000 | no | Deployment env |
 
-Create: `kubectl -n shopkube create secret generic auth-secrets --from-literal=JWT_SECRET=<random 48 bytes> --from-literal=ADMIN_USERNAME=<u> --from-literal=ADMIN_PASSWORD=<p>` and `... create secret generic redis-auth --from-literal=REDIS_PASSWORD=<random>`. Secrets are never in git, images or args (Redis reads the env var inside `sh -c`, so `kubectl describe` shows only a reference).
+Create: `kubectl -n shopkube create secret generic auth-secrets --from-literal=JWT_SECRET=<random 48 bytes> --from-literal=ADMIN_USERNAME=<u> --from-literal=ADMIN_PASSWORD=<p>` and `... create secret generic redis-auth --from-literal=REDIS_PASSWORD=<random>`. Secrets are never in git, images or process args: Redis reads its password from a config file on an in-memory volume (`--include`), `redis-cli` uses `REDISCLI_AUTH`, and `kubectl describe` shows only Secret references.
 
 ## Observability
 - Logs (stdout, JSON, INFO; WARN for failures): events `register`, `login`, `me_rejected`, `admin_seed`, `startup_refused`, `store_error`. Fields: timestamp, event, outcome, usernameHash, requestId. Login failure carries no reason (BR-4). No passwords, hashes, tokens, key, Authorization header, raw usernames.
@@ -76,7 +76,7 @@ Create: `kubectl -n shopkube create secret generic auth-secrets --from-literal=J
 - Runbook:
   - R1 not ready: `kubectl -n shopkube describe pod -l app=auth-service`. `CreateContainerConfigError`: a Secret is missing, create it, then `kubectl rollout restart deploy/auth-service`.
   - R2 503: `kubectl -n shopkube get pod -l app=redis`, check `logs deploy/redis`, check PVC bound. Wrong password in a Secret: fix it and restart redis, auth-service and cart-service together.
-  - R3 guessing: find the pattern in logs by usernameHash; no rate limit exists (R3), so block at the network or take the service down: `kubectl scale deploy/auth-service --replicas=0`.
+  - R3 guessing: find the pattern in logs by usernameHash; nginx `limit_req` (5 r/s per IP, burst 10, 429) is the gateway-level mitigation, not in-service; for distributed guessing block at the network or take the service down: `kubectl scale deploy/auth-service --replicas=0`.
   - R4 startup refused: `JWT_SECRET` unset, under 32 bytes or a placeholder; recreate the Secret and restart.
   - R5 memory: check `redis-cli info memory`; raise the limit in the manifest.
   - Rollback: delete auth-service Deployment, revert nginx route and cart property; keep or delete `auth:user:*` keys.
