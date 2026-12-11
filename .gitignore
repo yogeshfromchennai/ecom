@@ -12,3 +12,6 @@ dist/
 *.iml
 .DS_Store
 Thumbs.db
+
+# Jira credentials for the Agentic SDLC intake (never commit)
+jira.env

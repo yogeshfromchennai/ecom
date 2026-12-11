@@ -1,0 +1,44 @@
+{
+  "project": {"name": "ecom", "type": "existing", "compliance": []},
+  "stack": {
+    "languages": ["java", "typescript"],
+    "framework": "spring-boot",
+    "package_manager": "npm",
+    "test_tools": ["junit", "spring-boot-test"],
+    "commands": {}
+  },
+  "components": {
+    "backend": {
+      "path": ".",
+      "kind": "backend",
+      "commands": {
+        "test": "mvnw.cmd -B -ntp -q test",
+        "build": "mvnw.cmd -B -ntp -q -DskipTests package",
+        "run": "powershell -ExecutionPolicy Bypass -File deploy.ps1"
+      }
+    },
+    "frontend": {
+      "path": "frontend",
+      "kind": "frontend",
+      "commands": {
+        "install": "npm install --no-audit --no-fund",
+        "build": "npx ng build --configuration production",
+        "typecheck": "npx tsc --noEmit -p tsconfig.app.json",
+        "audit": "npm audit --audit-level=high --omit=dev",
+        "run": "npm run start"
+      }
+    }
+  },
+  "integrations": {"tracker": "local", "vcs": "git", "ci": "github-actions", "hosts": ["claude"], "pull_requests": true},
+  "stages": {
+    "requirements": {"autonomy": "L2", "gate": ["developer"]},
+    "design": {"autonomy": "L2", "gate": ["developer"], "security_review_on": ["auth", "pii", "public-apis"]},
+    "planning": {"autonomy": "L2", "gate": ["developer"]},
+    "development": {"autonomy": "L2", "gate": ["developer"], "parallel_coders": 3, "tdd": true, "max_attempts": 3},
+    "cicd": {"enabled": false},
+    "qa": {"enabled": true, "gate": ["developer"]},
+    "release": {"enabled": false},
+    "production": {"enabled": false},
+    "monitoring": {"enabled": false}
+  }
+}
