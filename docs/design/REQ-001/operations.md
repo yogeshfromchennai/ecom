@@ -9,9 +9,9 @@ Option A (README), ADR-0001, ADR-0002. Dated 2026-12-11.
 - OPS-2: `k8s/shopkube.yaml`: auth-service Deployment + Service (1 replica, probes, 100m/256-512Mi); Redis change: `strategy: Recreate`, 1 Gi PVC `redis-data` mounted at `/data`, command `sh -c 'exec redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"'`, env from Secret `redis-auth`, exec readiness probe using `REDISCLI_AUTH`.
 - OPS-3: `frontend/nginx.conf`: `location /api/auth` with the same rewrite and `proxy_pass http://auth-service:8080;` (AC-16). Add `client_max_body_size 1k;` in that location.
 - OPS-4: `cart-service` `application.properties`: `spring.data.redis.password=${REDIS_PASSWORD:}`; cart Deployment env `REDIS_PASSWORD` from Secret `redis-auth`.
-- OPS-5: auth-service `application.properties` with env-backed settings below, `server.tomcat.max-http-form-post-size`/max request size 1 KB, Redis timeout 2 s, actuator exposure limited to `health` with probes enabled.
+- OPS-5: auth-service `application.properties` with env-backed settings below, `server.tomcat.max-http-form-post-size`/max request size 1 KB, Redis timeout 2 s, actuator exposure limited to `health,metrics` (REL-7) with probes enabled; nginx never routes `/actuator`.
 - OPS-6: startup checks: refuse to start on missing or under-32-byte `JWT_SECRET` (AC-13); admin seed logs (AC-12, AC-14). Never log values.
-- OPS-7: structured audit log events (table below), with username hash (SHA-256, truncated) and request id (MDC); no body, header or token logging (AC-8).
+- OPS-7: structured audit log events (table below), with username hash (HMAC-SHA256 keyed from `JWT_SECRET`, truncated; SEC-8) and request id (MDC); no body, header or token logging (AC-8).
 - OPS-8: Micrometer counters `auth.register{outcome}`, `auth.login{outcome}`, `auth.me.rejected`, timer `auth.bcrypt`; Redis-failure counter `auth.store.errors`.
 - OPS-9: `docs/runbooks` or README section `Secrets`: `kubectl create secret` commands (no values in git) and `.env.example` entries.
 
@@ -34,7 +34,7 @@ flowchart LR
 ## Configuration and secrets
 | Setting | Default | Secret? | Where set |
 | --- | --- | --- | --- |
-| `JWT_SECRET` (32+ bytes) | none; startup fails | yes | Secret `auth-secrets` |
+| `JWT_SECRET` (32+ bytes, not a placeholder; SEC-2) | none; startup fails | yes | Secret `auth-secrets` |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | unset: no admin, one warning | yes | Secret `auth-secrets` (optional keys) |
 | `REDIS_PASSWORD` | empty (local dev) | yes | Secret `redis-auth`, read by redis, auth, cart |
 | `REDIS_HOST` | `localhost`; `redis` in k8s | no | Deployment env |
@@ -46,7 +46,7 @@ Create: `kubectl -n shopkube create secret generic auth-secrets --from-literal=J
 
 ## Observability
 - Logs (stdout, JSON, INFO; WARN for failures): events `register`, `login`, `me_rejected`, `admin_seed`, `startup_refused`, `store_error`. Fields: timestamp, event, outcome, usernameHash, requestId. Login failure carries no reason (BR-4). No passwords, hashes, tokens, key, Authorization header, raw usernames.
-- Metrics (OPS-8): RED per endpoint from Micrometer `http.server.requests` (rate, errors, duration); business: login success ratio against the spec metric (register/login succeed 100%). Reachable with `kubectl exec ... curl localhost:8080/actuator/metrics/...`; only `/actuator/health` is exposed and nginx does not route `/actuator`. No Prometheus in the cluster today: n/a until one exists.
+- Metrics (OPS-8): RED per endpoint from Micrometer `http.server.requests` (rate, errors, duration); business: login success ratio against the spec metric (register/login succeed 100%). Reachable with `kubectl exec ... curl localhost:8080/actuator/metrics/...`; only `health` and `metrics` are exposed and nginx does not route `/actuator`, so they are cluster-internal. No Prometheus in the cluster today: n/a until one exists.
 - Traces: n/a: no tracing stack; `requestId` (from `X-Request-Id` set by nginx or generated) correlates logs.
 - Alerts: no alert manager exists; thresholds below are checked by hand via `kubectl logs` until one is added.
 
@@ -77,6 +77,6 @@ Create: `kubectl -n shopkube create secret generic auth-secrets --from-literal=J
   - R1 not ready: `kubectl -n shopkube describe pod -l app=auth-service`. `CreateContainerConfigError`: a Secret is missing, create it, then `kubectl rollout restart deploy/auth-service`.
   - R2 503: `kubectl -n shopkube get pod -l app=redis`, check `logs deploy/redis`, check PVC bound. Wrong password in a Secret: fix it and restart redis, auth-service and cart-service together.
   - R3 guessing: find the pattern in logs by usernameHash; no rate limit exists (R3), so block at the network or take the service down: `kubectl scale deploy/auth-service --replicas=0`.
-  - R4 startup refused: `JWT_SECRET` unset or under 32 bytes; recreate the Secret and restart.
+  - R4 startup refused: `JWT_SECRET` unset, under 32 bytes or a placeholder; recreate the Secret and restart.
   - R5 memory: check `redis-cli info memory`; raise the limit in the manifest.
   - Rollback: delete auth-service Deployment, revert nginx route and cart property; keep or delete `auth:user:*` keys.

@@ -110,8 +110,8 @@ sequenceDiagram
 - BR-2: password is never trimmed. Over-72 input is rejected before hashing. The 72 UTF-8 byte cap is added because BCrypt truncates bytes, not characters; same 400 message. Letter/digit via `Character.isLetter/isDigit`.
 - BR-3: `register` builds `User` with `Set.of(CUSTOMER)`; `Credentials` has no roles field, so unknown JSON is ignored.
 - BR-4: both failure paths run exactly one BCrypt verification at the same cost; `dummyHash` is created once in `PasswordHasher` from a random value at startup. Tests assert identical responses, not timing.
-- BR-6: `iat = clock.instant()` truncated to seconds, `exp = iat + ttl`; `expiresAt` is that same `Instant`. Decoder skew 60 s via `JwtTimestampValidator` using the injected clock, plus a validator requiring `exp`, non-blank `sub`, non-empty `roles`.
-- BR-7 / AC-13: `JWT_SECRET` is used as its raw UTF-8 bytes; under 32 bytes or blank throws `IllegalStateException("JWT_SECRET must be set and at least 32 bytes")` from `JwtConfig` after one `startup_refused` log. `BCRYPT_COST` outside 10-12 also refuses to start.
+- BR-6: `iat = clock.instant()` truncated to seconds, `exp = iat + ttl`; `expiresAt` is that same `Instant`. Decoder skew 60 s via `JwtTimestampValidator` using the injected clock, plus a validator requiring `exp`, non-blank `sub`, non-empty `roles` limited to `CUSTOMER`/`ADMIN` (SEC-2).
+- BR-7 / AC-13 / SEC-2: `JWT_SECRET` is used as its raw UTF-8 bytes; under 32 bytes, blank, a placeholder (`changeme`, case-insensitive, or a value of one repeated character) throws `IllegalStateException("JWT_SECRET must be set and at least 32 bytes")` (same message for placeholders; never echoes the key) from `JwtConfig` after one `startup_refused` log. `BCRYPT_COST` outside 10-12 also refuses to start.
 - Concurrency (AC-18): only `setIfAbsent`; no read-then-write anywhere. `Boolean` null (pipeline) counts as failure and throws `StoreUnavailableException`.
 - Seed (AC-12, AC-14): both vars blank or one missing returns `NOT_CONFIGURED` plus one WARN. Present: validate BR-1/BR-2 (throw, startup fails), `createIfAbsent` with `ADMIN`; false returns `SKIPPED`, plus WARN `conflict` if the existing user lacks `ADMIN`. Never overwrites. Redis down returns `UNAVAILABLE` plus WARN, startup continues.
 - Strict JSON: Jackson customizer fails numeric/boolean to String coercion so `{"username":123}` is 400 (api.md "wrong field types").
@@ -126,7 +126,7 @@ sequenceDiagram
 
 - Never log or echo `getMessage()` of Jackson or request exceptions (they quote input): log exception class only. `server.error.include-message=never`, `include-stacktrace=never`.
 - Ordering of the chain: `RequestIdFilter`, `BodySizeLimitFilter`, then Spring Security. The bearer resolver returns a token only for `/auth/me`, so a stale header on login or register is ignored.
-- `AuthAudit` is called by `UserService` and the handlers, never by code holding a plaintext password. Username hash is SHA-256 truncated to 12 hex chars.
+- `AuthAudit` is called by `UserService` and the handlers, never by code holding a plaintext password. Username hash (SEC-8) is HMAC-SHA256 truncated to 12 hex chars, keyed by `HmacSHA256(JWT_SECRET bytes, "audit-v1")`, not plain SHA-256; derived once in `AuthAudit`, never logged.
 
 ## Conflicts reconciled between workstream files
 | Topic | operations.md vs api.md | Decision |
