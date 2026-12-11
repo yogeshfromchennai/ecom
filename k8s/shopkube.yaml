@@ -9,6 +9,7 @@ kind: Deployment
 metadata: { name: redis, namespace: shopkube }
 spec:
   replicas: 1
+  strategy: { type: Recreate }   # one RWO volume / one AOF file: never two Redis pods at once
   selector: { matchLabels: { app: redis } }
   template:
     metadata: { labels: { app: redis } }
@@ -16,8 +17,52 @@ spec:
       containers:
         - name: redis
           image: redis:7-alpine
+          # Password goes into a config file (not argv) so `ps` never shows it. Needs Secret redis-auth.
+          command:
+            - sh
+            - -c
+            - >-
+              umask 077 &&
+              printf 'requirepass %s\n' "$REDIS_PASSWORD" > /run/redis-auth/redis-auth.conf &&
+              exec redis-server --appendonly yes --appendfsync everysec
+              --maxmemory 96mb --maxmemory-policy noeviction
+              --include /run/redis-auth/redis-auth.conf
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: redis-auth, key: REDIS_PASSWORD } }
+            - name: REDISCLI_AUTH
+              valueFrom: { secretKeyRef: { name: redis-auth, key: REDIS_PASSWORD } }
           ports: [{ containerPort: 6379 }]
+          readinessProbe: { exec: { command: [redis-cli, ping] }, initialDelaySeconds: 5, periodSeconds: 5 }
+          volumeMounts:
+            - { name: redis-data, mountPath: /data }
+            - { name: redis-auth-conf, mountPath: /run/redis-auth }
           resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 128Mi } }
+      volumes:
+        - name: redis-data
+          persistentVolumeClaim: { claimName: redis-data }
+        - name: redis-auth-conf
+          emptyDir: { medium: Memory }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: redis-data, namespace: shopkube }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+# Only auth-service and cart-service pods may reach Redis (minikube's default CNI may not enforce this).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: redis-allow-auth-cart, namespace: shopkube }
+spec:
+  podSelector: { matchLabels: { app: redis } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: auth-service } }
+        - podSelector: { matchLabels: { app: cart-service } }
+      ports: [{ protocol: TCP, port: 6379 }]
 ---
 apiVersion: v1
 kind: Service
@@ -70,6 +115,8 @@ spec:
           env:
             - { name: REDIS_HOST, value: redis }
             - { name: PRODUCT_SERVICE_URL, value: "http://product-service:8080" }
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: redis-auth, key: REDIS_PASSWORD } }
           readinessProbe: { httpGet: { path: /actuator/health/readiness, port: 8080 }, initialDelaySeconds: 15, periodSeconds: 5 }
           livenessProbe:  { httpGet: { path: /actuator/health/liveness, port: 8080 }, initialDelaySeconds: 60, periodSeconds: 10 }
           resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 512Mi } }
@@ -79,6 +126,45 @@ kind: Service
 metadata: { name: cart-service, namespace: shopkube }
 spec:
   selector: { app: cart-service }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+# ---------- auth-service - Spring Boot (users in Redis; needs Secrets auth-secrets and redis-auth) ----------
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: auth-service, namespace: shopkube }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: auth-service } }
+  template:
+    metadata: { labels: { app: auth-service } }
+    spec:
+      containers:
+        - name: app
+          image: shopkube/auth-service:1.0
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 8080 }]
+          env:
+            - { name: REDIS_HOST, value: redis }
+            - { name: JWT_TTL_SECONDS, value: "3600" }
+            - { name: BCRYPT_COST, value: "10" }
+            - { name: REDIS_TIMEOUT_MS, value: "2000" }
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: auth-secrets, key: JWT_SECRET } }
+            - name: ADMIN_USERNAME
+              valueFrom: { secretKeyRef: { name: auth-secrets, key: ADMIN_USERNAME, optional: true } }
+            - name: ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: auth-secrets, key: ADMIN_PASSWORD, optional: true } }
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: redis-auth, key: REDIS_PASSWORD } }
+          readinessProbe: { httpGet: { path: /actuator/health/readiness, port: 8080 }, initialDelaySeconds: 15, periodSeconds: 5 }
+          livenessProbe:  { httpGet: { path: /actuator/health/liveness, port: 8080 }, initialDelaySeconds: 60, periodSeconds: 10 }
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 512Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: auth-service, namespace: shopkube }
+spec:
+  selector: { app: auth-service }
   ports: [{ port: 8080, targetPort: 8080 }]
 ---
 # ---------- order-service - Spring Boot (in-memory orders: keep 1 replica) ----------
