@@ -48,7 +48,7 @@ No `KEYS`, `SCAN` or listing: no feature needs one, and `KEYS` would also touch 
 ## Data lifecycle
 - Created by: `POST /auth/register` (CUSTOMER) and `AdminSeeder` at startup (ADMIN, optional, AC-14).
 - Updated by: nothing. No password change, role change or profile edit exists, so values are immutable after creation.
-- Retention and deletion: kept until deleted; no API deletion (spec Q8). Operator deletes with `DEL auth:user:<username>` via `redis-cli -a` using the Redis Secret; erasure feature is a follow-up. Hard delete; tokens already issued stay valid up to 1 hour.
+- Retention and deletion: kept until deleted; no API deletion (spec Q8). Operator deletes with `DEL auth:user:<username>` via `redis-cli` in the Redis pod (auth through `REDISCLI_AUTH`, not `-a`); erasure feature is a follow-up. Hard delete; tokens already issued stay valid up to 1 hour.
 - Sensitive fields and protection:
   - `passwordHash`: BCrypt with per-user salt; never serialised into any response DTO, log, error or JWT (BR-5). Reads only inside `UserStore`/`UserService`.
   - `username` (PII): in Redis key and value; logs use a hash of it only (spec section 6).
@@ -60,7 +60,7 @@ No schema migration (new keys only). Redis infrastructure changes, ordered and r
 
 1. Expand: create Secrets `redis-auth` (`REDIS_PASSWORD`) and `auth-secrets` (`JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`) with `kubectl create secret`. Reversible: `kubectl delete secret`.
 2. Add PVC `redis-data` (1 Gi, RWO) and mount at `/data`.
-3. Change Redis args to `--appendonly yes --appendfsync everysec --requirepass $(REDIS_PASSWORD)`; strategy `Recreate`. Locking/downtime: Redis restarts once (seconds); existing `cart:*` keys are lost because no volume existed before (accepted, design README). Rollback: revert manifest; PVC may stay.
+3. Change Redis args to `--appendonly yes --appendfsync everysec`, with the password read from Secret `redis-auth` into a config file on an in-memory `emptyDir` and loaded via `--include` (never argv; operations.md OPS-2); strategy `Recreate`. Locking/downtime: Redis restarts once (seconds); existing `cart:*` keys are lost because no volume existed before (accepted, design README). Rollback: revert manifest; PVC may stay.
 4. Migrate: ship cart-service `spring.data.redis.password=${REDIS_PASSWORD:}` in the same `deploy.ps1` run as step 3. Order matters: cart-service without the password fails against a protected Redis, so apply together.
 5. Deploy auth-service. First start seeds ADMIN (`SET NX`).
 6. Contract: none. No old structure is removed.

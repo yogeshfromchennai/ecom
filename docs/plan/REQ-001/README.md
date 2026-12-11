@@ -89,5 +89,6 @@ flowchart LR
 ## 6. Plan risks
 - T8 may exceed 300 lines; split tests into a follow-up task if it does.
 - T10 changes Redis for cart too: cart e2e must pass before merge (rollback trigger in release-plan.md).
+- R3 (password guessing): mitigated at the gateway only, nginx `limit_req` 5 r/s per IP, burst 10, 429 `Too many requests` (T11); spec Q6 allows no in-service limit.
 - Top risk: Redis password or PVC change breaks cart-service on deploy (T10, T12 must ship together).
 - Rollback trigger: smoke fails for 15 min, `/api/auth` 5xx above 5 in 5 min for 10 min, password/hash/token in logs, or cart e2e fails.

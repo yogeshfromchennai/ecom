@@ -116,7 +116,7 @@ All maintained and in the Spring Boot 3.3.5 BOM except Testcontainers (BOM-manag
 | --- | --- | --- | --- |
 | Redis password breaks cart-service if Secret missing | medium | high | Ship together; empty default; runbook in operations.md |
 | Shared HS256 key leaks from a verifier (REQ-002) | low | high | ADR-0001 follow-up to RS256; Secret-only, 32-byte min |
-| No rate limiting (R3) | high | medium | BCrypt cost; follow-up item |
+| No in-service rate limiting (R3) | high | low | nginx `limit_req` 5 r/s per client IP per nginx replica, burst 10 (gateway-level, SEC-1); BCrypt cost. Residual: low for single-IP guessing; direct pod calls and distributed guessing remain limited only by BCrypt cost |
 | Scope overlap with REQ-004 | medium | low | Split stated in Context; gate confirms |
 | PVC on minikube lost with cluster delete | medium | low | Accepted for local; documented |
 
