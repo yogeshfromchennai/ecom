@@ -58,6 +58,7 @@ paths:
               example: { error: Username already taken }
         '413': { $ref: '#/components/responses/TooLarge' }
         '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/Unavailable' }
         '500': { $ref: '#/components/responses/ServerError' }
   /auth/login:
@@ -95,6 +96,7 @@ paths:
               example: { error: Invalid username or password }
         '413': { $ref: '#/components/responses/TooLarge' }
         '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/Unavailable' }
         '500': { $ref: '#/components/responses/ServerError' }
   /auth/me:
@@ -151,6 +153,9 @@ components:
     TooLarge:
       description: Body over 1 KB
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' }, example: { error: Request too large } } }
+    TooManyRequests:
+      description: Gateway rate limit (nginx, 5 r/s per client IP, burst 10) on login and register; not produced by the service
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' }, example: { error: Too many requests } } }
     UnsupportedMedia:
       description: Content-Type is not application/json
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' }, example: { error: Unsupported media type } } }
@@ -188,10 +193,11 @@ One shape: `{"error": "<message>"}`, `Content-Type: application/json`. Messages 
 | 409 | `Username already taken` | Register: key exists (AC-3), incl. concurrent loser (AC-18) |
 | 413 | `Request too large` | Body over 1 KB |
 | 415 | `Unsupported media type` | Content-Type not `application/json` on POST |
+| 429 | `Too many requests` | Login or register above 5 r/s per client IP (burst 10); returned by nginx, not the service (SEC-1) |
 | 500 | `Internal server error` | Unhandled exception; no stack or class names |
 | 503 | `Service unavailable` | Redis error or 2 s timeout on register or login |
 
-Not used: 403 (no admin-only endpoint yet), 422 (400 per spec), 429 (no rate limiting, R3; follow-up).
+Not used: 403 (no admin-only endpoint yet), 422 (400 per spec). The service itself never returns 429 (spec Q6: no in-service rate limiting).
 
 ## Behaviour
 - Authentication and authorization:
@@ -203,7 +209,7 @@ Not used: 403 (no admin-only endpoint yet), 422 (400 per spec), 429 (no rate lim
   - `register` is not idempotent: repeat gives 409 and changes nothing. A client that lost a 201 response should log in. Clients must not auto-retry a 503 on register more than once or twice with backoff; the write is atomic so a retry is safe.
   - `login` is safe to retry (read plus a new token each time; earlier tokens remain valid until expiry). `/auth/me` is a safe GET.
   - No idempotency keys.
-- Pagination, limits and rate limits: no list endpoints. Body cap 1 KB. Username max 32, password max 72 (checked before hashing). Rate limiting: none (spec Q6, R3); BCrypt cost 10-12 is the only throttle.
+- Pagination, limits and rate limits: no list endpoints. Body cap 1 KB. Username max 32, password max 72 (checked before hashing). Rate limiting: gateway-level only (nginx `limit_req` on login and register, 5 r/s per client IP, burst 10, 429; SEC-1, mitigates R3). Spec Q6 rules out in-service limiting, so direct pod calls are limited only by BCrypt cost 10-12.
 - Versioning and compatibility: no version in the path (consistent with other services, internal API behind nginx). New endpoints under `/auth/` are additive; adding optional response fields or token claims is non-breaking; changing messages, `sub`/`roles` or the algorithm is breaking and needs a new version or a coordinated change with verifiers (ADR-0001 follow-up: RS256). Clients must ignore unknown response fields.
 - Request examples: `curl -X POST /api/auth/login -H 'Content-Type: application/json' -d '{"username":"alice","password":"Passw0rdX"}'`.
 

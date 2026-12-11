@@ -23,7 +23,7 @@
 | AC-17 | CI | module in root pom; `mvnw.cmd -B -ntp -q test` runs its tests; Docker image builds | yes (CI) |
 | AC-18 | integration | 20 parallel registers of one name: one 201, rest 409 | yes |
 | NFR errors/limits | web | 413 over 1 KB, 415 non-JSON, 400 wrong field types, 503 with failing store, `/auth/me` works then, readiness up | yes |
-| NFR observability | web | health probes respond, other actuator paths denied, audit event and counters emitted | yes |
+| NFR observability | web | `/actuator/health/**` and `/actuator/metrics/**` respond, all other `/actuator/**` denied, audit event and counters emitted | yes |
 
 ## Regression
 - No existing Java tests (no `src/test` files found), so no linked ACs. Characterization test: cart-service Redis config still starts with empty and set `REDIS_PASSWORD` (OPS-4).
