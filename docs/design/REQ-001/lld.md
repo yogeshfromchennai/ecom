@@ -18,7 +18,7 @@ Base: README Option A, ADR-0001/0002, data.md, api.md, operations.md. Package ro
 | `token/JwtConfig` | Builds HS256 key from `JWT_SECRET` (fails startup, AC-13), `JwtEncoder`, `JwtDecoder` with validators | new |
 | `token/TokenService` | `issue(User)` returns `IssuedToken` | new |
 | `web/AuthController` | Three endpoints, DTO records | new |
-| `web/SecurityConfig` | Stateless chain, JSON 401 entry point, bearer only on `/auth/me` | new |
+| `web/SecurityConfig` | Stateless chain, JSON 401 entry point, bearer only on `/auth/me`; permits `/actuator/health/**` and `/actuator/metrics/**`, denies all other paths | new |
 | `web/ApiExceptionHandler` | `@RestControllerAdvice`, one `{"error"}` shape | new |
 | `web/RequestIdFilter`, `web/BodySizeLimitFilter` | MDC request id; 1 KB cap with JSON 413 | new |
 | `audit/AuthAudit` | One JSON log line plus Micrometer counter per event | new |
@@ -153,6 +153,7 @@ sequenceDiagram
 | AC-13, SEC-2 | Context runner | blank, 31-byte and placeholder (`changeme`, `aaaa...` x40) keys refuse start; placeholder message is distinct; no message contains the key |
 | SEC-2, BR-6 | Web + unit | token missing `exp`, missing or blank `sub`, missing `roles`, role outside `CUSTOMER`/`ADMIN`: 401 on `/auth/me` |
 | SEC-8 | Unit | `usernameHash` equals expected HMAC of lower-cased name, differs from plain SHA-256, same for `ALICE`/`alice`, changes with another key |
+| NFR observability | Web | `/actuator/health/**` and `/actuator/metrics/**` return 200; other `/actuator/**` 401/403 |
 | AC-15 | Integration | new context on same container still logs in |
 | AC-16 | UAT | nginx route |
 | AC-17 | CI | module in root pom; `mvnw.cmd -B -ntp -q test` runs all |

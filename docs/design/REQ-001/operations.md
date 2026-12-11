@@ -6,10 +6,10 @@ Option A (README), ADR-0001, ADR-0002. Dated 2026-12-11.
 
 ## Work to build
 - OPS-1: `auth-service/Dockerfile` (copy of `cart-service/Dockerfile`), module in root `pom.xml`, `auth-service` added to the service loop in `deploy.ps1` and in `.github/workflows/ci-cd.yml` image build (AC-17).
-- OPS-2: `k8s/shopkube.yaml`: auth-service Deployment + Service (1 replica, probes, 100m/256-512Mi); Redis change: `strategy: Recreate`, 1 Gi PVC `redis-data` mounted at `/data`, the password is written from Secret `redis-auth` to a config file on an in-memory `emptyDir`, loaded with `redis-server --include <file>` (not argv); readiness probe and `redis-cli` use `REDISCLI_AUTH`. Built in T10.
+- OPS-2: `k8s/shopkube.yaml`: auth-service Deployment + Service (1 replica, probes, 100m/256-512Mi); Redis change: `strategy: Recreate`, 1 Gi PVC `redis-data` mounted at `/data`, the password is written from Secret `redis-auth` to a config file on an in-memory `emptyDir` and loaded with `redis-server --include <file>` (not argv), by `sh -c 'printf "requirepass %s\n" "$REDIS_PASSWORD" > /run/redis/auth.conf && exec redis-server --include /run/redis/auth.conf --appendonly yes --appendfsync everysec'` (see `k8s/shopkube.yaml`, T10); readiness probe and `redis-cli` use `REDISCLI_AUTH`. Built in T10.
 - OPS-3: `frontend/nginx.conf`: `location /api/auth` with the same rewrite and `proxy_pass http://auth-service:8080;` (AC-16). Add `client_max_body_size 1k;` in that location.
 - OPS-4: `cart-service` `application.properties`: `spring.data.redis.password=${REDIS_PASSWORD:}`; cart Deployment env `REDIS_PASSWORD` from Secret `redis-auth`.
-- OPS-5: auth-service `application.properties` with env-backed settings below, `server.tomcat.max-http-form-post-size`/max request size 1 KB, Redis timeout 2 s, actuator exposure limited to `health,metrics` (REL-7) with probes enabled. The security chain permits `/actuator/health/**` and `/actuator/metrics` (cluster-internal only; nginx never routes `/actuator`) and denies all other `/actuator/**`.
+- OPS-5: auth-service `application.properties` with env-backed settings below, `server.tomcat.max-http-form-post-size`/max request size 1 KB, Redis timeout 2 s, actuator exposure limited to `health,metrics` (REL-7) with probes enabled. The security chain permits `/actuator/health/**` and `/actuator/metrics/**` (cluster-internal only; nginx never routes `/actuator`) and denies all other `/actuator/**`.
 - OPS-6: startup checks: refuse to start on missing, under-32-byte or placeholder `JWT_SECRET` (AC-13, SEC-2; distinct messages, key never echoed); admin seed logs (AC-12, AC-14). Never log values.
 - OPS-7: structured audit log events (table below), with username hash (HMAC-SHA256 keyed from `JWT_SECRET`, truncated; SEC-8; rotating the secret changes the hashes) and request id (MDC); no body, header or token logging (AC-8).
 - OPS-8: Micrometer counters `auth.register{outcome}`, `auth.login{outcome}`, `auth.me.rejected`, timer `auth.bcrypt`; Redis-failure counter `auth.store.errors`.
@@ -70,7 +70,7 @@ Create: `kubectl -n shopkube create secret generic auth-secrets --from-literal=J
   - auth-service restart: users persist (AC-15), tokens stay valid (key from Secret); RTO under 60 s.
   - Redis restart: AOF replay (`appendfsync everysec`) loses at most about 1 s of writes.
   - Wrong or missing Secret: pod fails fast with a clear log (AC-13).
-  - Rotated `JWT_SECRET`: all tokens invalid (accepted).
+  - Rotated `JWT_SECRET`: all tokens invalid (accepted); `usernameHash` changes, so R3 correlation restarts.
 - Backups and restore: none automatic. Manual: `kubectl -n shopkube exec deploy/redis -- sh -c 'redis-cli -a "$REDIS_PASSWORD" --scan --pattern "auth:user:*"'` for a key list, and copy `/data/appendonlydir` with `kubectl cp`. Minikube delete destroys the PVC (accepted for local).
 - RPO / RTO: RPO about 1 s on crash, 0 on clean restart; RTO under 60 s pod, about 2 min Redis.
 - Runbook:

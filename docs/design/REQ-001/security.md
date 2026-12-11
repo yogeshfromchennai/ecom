@@ -52,7 +52,7 @@ flowchart LR
 OWASP Top 10 and API Top 10 covered: A01/API1/API5 (no IDOR, role only server-side), A02, A04, A05/API8 (errors, actuator), A07/API2, A09 (audit), A06 (SEC-11), API4 (limits), API6 (enumeration).
 
 ## Security design
-- Authentication and authorization: register and login public; `/auth/me` is the only authenticated route, in the Spring Security chain (`auth-service` `SecurityConfig`). Identity comes only from the token `sub`; no id parameter. The chain permits `/actuator/health/**` and `/actuator/metrics` (cluster-internal; nginx never routes `/actuator`); all other `/actuator/**` and every other path is denied. Stateless, CSRF off, no CORS.
+- Authentication and authorization: register and login public; `/auth/me` is the only authenticated route, in the Spring Security chain (`auth-service` `SecurityConfig`). Identity comes only from the token `sub`; no id parameter. The chain permits `/actuator/health/**` and `/actuator/metrics/**` (cluster-internal; nginx never routes `/actuator`); all other `/actuator/**` and every other path is denied. Stateless, CSRF off, no CORS.
 - Input validation and output encoding: strict BR-1/BR-2 before Redis or BCrypt; dedicated request record (no entity binding); JSON-only; fixed error strings that never echo input (api.md). Redis key charset excludes delimiters; no SQL or HTML built.
 - Secrets and keys: `JWT_SECRET`, `ADMIN_*`, `REDIS_PASSWORD` only via Secrets and env; never in git, image, args or logs. Rotation invalidates all tokens (accepted).
 - Sensitive data: BCrypt cost 10-12; hash only in `UserStore`/`UserService`; responses `Cache-Control: no-store`; token not logged. Verifiers pin HS256 (`NimbusJwtDecoder.withSecretKey`, `macAlgorithm(HS256)`).
