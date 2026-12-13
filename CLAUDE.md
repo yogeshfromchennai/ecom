@@ -37,6 +37,12 @@ Read the ones listed for you before you start (`sdlc next` lists them per agent;
 - Existing code: small PRs only. If the area has no tests, write characterization tests first. Match the patterns already in the file you are changing.
 <!-- agentic-sdlc:end -->
 
+## Running Maven (agents)
+
+Unattended agents may run the repo's Maven wrapper with any goal, but only in these forms, from the module or
+worktree folder: `./mvnw.cmd ...`, `.\mvnw.cmd ...` or `mvnw.cmd ...` (add `-f <module>/pom.xml` to pick a module).
+Do not call it by its full path, through `cmd /c`, or with a global `mvn`: those are refused.
+
 ## Code graph (Potpie)
 
 This repo has a Potpie context graph (pot `ecom`, Neo4j backend). The `potpie` CLI is allowed for every agent.
