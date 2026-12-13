@@ -1,16 +1,20 @@
 # REQ-001 TEST-2: UAT for auth-service (spec UAT scenarios 1-3, plus the 413 and 429 limits).
 # Windows PowerShell 5.1 or later. Creates one throwaway CUSTOMER account per run.
 #
-# Usage, from the repo root (first: kubectl -n shopkube port-forward svc/frontend 8081:80):
+# Usage, from the repo root (first: kubectl --context minikube -n shopkube port-forward svc/frontend 8081:80):
 #   powershell -ExecutionPolicy Bypass -File auth-service/uat/uat.ps1
 #   ... -RestartPod                          also delete the auth-service pod (scenario 3)
-#   ... -BaseUrl http://localhost:8080/auth -SkipRateLimit      service without nginx
+#   ... -BaseUrl http://localhost:8080/auth -SkipRateLimit      service without nginx; first:
+#       kubectl --context minikube -n shopkube port-forward svc/auth-service 8080:8080
+#   ... -AllowSkips                          accept a partial run (exit 0 despite SKIP lines)
 #
 # Seeded admin (scenario 3): set UAT_ADMIN_USERNAME and UAT_ADMIN_PASSWORD in the environment,
 # or from an open session run: .\auth-service\uat\uat.ps1 -AdminCredential (Get-Credential)
 #
 # Nothing is changed in a cluster without -RestartPod. A non-local BaseUrl needs -AllowRemote;
-# never point this at production. Exit code 1 means a check failed; SKIP lines were not tested.
+# never point this at production. -RestartPod requires the current kubectl context to be KubeContext.
+# SKIP lines were not tested. Exit code: 0 all checks ran and passed, 1 a check failed,
+# 2 nothing failed but something was skipped (0 instead with -AllowSkips).
 [CmdletBinding()]
 param(
     [string]$BaseUrl = 'http://localhost:8081/api/auth',
@@ -19,7 +23,8 @@ param(
     [string]$KubeContext = 'minikube',
     [string]$Namespace = 'shopkube',
     [switch]$SkipRateLimit,
-    [switch]$AllowRemote
+    [switch]$AllowRemote,
+    [switch]$AllowSkips
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,6 +34,14 @@ $uri = [Uri]$BaseUrl
 if (-not $uri.IsAbsoluteUri -or $uri.Scheme -notin 'http', 'https') { throw "BaseUrl must be an http(s) URL: $BaseUrl" }
 if (-not $uri.IsLoopback -and -not $AllowRemote) {
     throw "BaseUrl '$BaseUrl' is not local. Pass -AllowRemote only for a test environment, never production."
+}
+
+# The port-forward follows the current context; the restart must hit that same cluster.
+if ($RestartPod) {
+    $currentContext = & kubectl config current-context
+    if ($LASTEXITCODE -or "$currentContext" -cne $KubeContext) {
+        throw "Current kubectl context '$currentContext' is not '$KubeContext'. Switch context or pass -KubeContext."
+    }
 }
 
 $adminName = $env:UAT_ADMIN_USERNAME
@@ -93,8 +106,8 @@ function Send([string]$method, [string]$path, [string]$body = '', [string]$token
 }
 
 # Starts $count identical requests at once: sequential calls can be too slow to reach the limit.
-function Send-Burst([int]$count, [string]$method, [string]$path, [string]$body = '') {
-    $tasks = @(for ($i = 0; $i -lt $count; $i++) { $client.SendAsync((New-Request $method $path $body '')) })
+function Send-Burst([int]$count, [string]$method, [string]$path, [string]$body = '', [string]$token = '') {
+    $tasks = @(for ($i = 0; $i -lt $count; $i++) { $client.SendAsync((New-Request $method $path $body $token)) })
     [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]$tasks)
     foreach ($task in $tasks) { Read-Response $task.Result }
 }
@@ -140,7 +153,10 @@ function Restart-AuthPod {
         Start-Sleep -Seconds 1
         try { $status = (Send 'POST' '/login' '{}').Status } catch { $status = 0 }
     }
-    Check ($status -eq 400) "auth-service answers again after $([int]$timer.Elapsed.TotalSeconds) s" "last status $status"
+    # Timed from the delete. Spec section 3: RTO for a pod restart is under 60 s.
+    $seconds = $timer.Elapsed.TotalSeconds
+    Check ($status -eq 400) "auth-service answers again after $([int]$seconds) s" "last status $status"
+    Check ($status -eq 400 -and $seconds -le 60) 'auth-service recovers within 60 s (RTO)' "took $([Math]::Round($seconds, 1)) s, last status $status"
 }
 
 # Random per run; meets BR-1 and BR-2. Never printed.
@@ -234,6 +250,7 @@ Invoke-Scenario 'Scenario 3: seeded admin and users survive a pod restart (AC-12
     }
     else { Skip 'old token after the restart: scenario 1 issued none' }
     if ($hasAdmin) { & $adminCheck 'after the restart' }
+    else { Skip 'admin login after the restart: no admin credentials' }
 }
 
 # Last, so the throttle it triggers cannot fail the other checks.
@@ -254,12 +271,16 @@ Invoke-Scenario 'Rate limit: 429 on login and register (SEC-1)' {
         }
         Check ($other.Count -eq 0) "$path burst has no other errors" "statuses: $(@($other.Status | Sort-Object -Unique) -join ',')"
     }
-    $me = @(Send-Burst 40 'GET' '/me')
-    Check (@($me | Where-Object { $_.Status -ne 401 }).Count -eq 0) 'me is not rate limited' "statuses: $(@($me.Status | Sort-Object -Unique) -join ',')"
+    # With the scenario 1 token the burst takes the authenticated path; without one, 401 is expected.
+    $expected = if ($userToken) { 200 } else { 401 }
+    $me = @(Send-Burst 40 'GET' '/me' '' $userToken)
+    Check (@($me | Where-Object { $_.Status -ne $expected }).Count -eq 0) 'me is not rate limited' "statuses: $(@($me.Status | Sort-Object -Unique) -join ',')"
 }
 
 $client.Dispose()
 Write-Host "`n$($script:passed) passed, $($script:failed) failed, $($script:skipped) skipped"
 Write-Host "Cleanup (optional): kubectl -n $Namespace exec deploy/redis -- redis-cli del auth:user:$userName"
+if ($script:skipped -gt 0) { Write-Host 'NOT FULLY VERIFIED: skipped checks were not tested' -ForegroundColor Yellow }
 if ($script:failed -gt 0) { exit 1 }
+if ($script:skipped -gt 0 -and -not $AllowSkips) { exit 2 }
 exit 0
