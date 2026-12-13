@@ -12,17 +12,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.shopkube.auth.support.AuthSpringTestBase;
 import com.shopkube.auth.support.TestTokens;
+import com.shopkube.auth.user.UserService;
 import java.time.Instant;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.oauth2.jwt.Jwt;
 
 class LoginContractTest extends AuthSpringTestBase {
+
+    @Autowired
+    private UserService users;
 
     @Test
     void ac2_register_then_login_returns_token_expiry_and_roles() throws Exception { // REQ-001 AC-2
@@ -66,6 +71,14 @@ class LoginContractTest extends AuthSpringTestBase {
                         .header("Authorization", "Bearer garbage.token.value")
                         .content("{\"username\":\"alice\",\"password\":\"Passw0rdX\"}"))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void ac12_seeded_admin_logs_in_through_http_with_admin_role() throws Exception { // REQ-001 AC-12
+        users.seedAdmin("admin", "Adm1nPassw0rd");
+        login("admin", "Adm1nPassw0rd")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.roles[0]").value("ADMIN"));
     }
 
     @Test

@@ -187,15 +187,6 @@ class UserServiceTest extends AuthSpringTestBase {
     }
 
     @Test
-    void ac12_seeded_admin_logs_in_through_http_with_admin_role() throws Exception { // REQ-001 AC-12
-        service.seedAdmin("admin", "Adm1nPassw0rd");
-        login("admin", "Adm1nPassw0rd")
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.roles[0]")
-                        .value("ADMIN"));
-    }
-
-    @Test
     void ac14_seed_without_credentials_reports_not_configured() { // REQ-001 AC-14
         assertThat(service.seedAdmin(null, null)).isEqualTo(SeedOutcome.NOT_CONFIGURED);
         assertThat(service.seedAdmin("", "")).isEqualTo(SeedOutcome.NOT_CONFIGURED);

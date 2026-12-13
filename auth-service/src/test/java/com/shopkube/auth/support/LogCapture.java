@@ -18,9 +18,17 @@ public final class LogCapture implements AutoCloseable {
 
     public LogCapture() {
         previous = root.getLevel();
+        attach();
+    }
+
+    /**
+     * (Re-)attaches the capture. Spring Boot resets Logback while it initialises logging during startup, which
+     * detaches and stops every appender; a test that boots an application must call this again after that point.
+     */
+    public void attach() {
         root.setLevel(Level.DEBUG);
         appender.start();
-        root.addAppender(appender);
+        root.addAppender(appender);   // no-op when already attached
     }
 
     public List<ILoggingEvent> events() {
