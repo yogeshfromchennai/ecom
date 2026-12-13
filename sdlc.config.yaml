@@ -27,6 +27,13 @@ integrations:
   status_checks: true
   hosts: [claude]
   ci: github-actions
+  code_graph:
+    tool: potpie
+    pot: ecom
+    commands: [potpie]
+  auto_push: true
+  auto_pr: true
+  auto_merge: true
   code_graph:            # Potpie context graph (Neo4j backend); see CLAUDE.md "Code graph"
     tool: potpie
     pot: ecom
@@ -89,7 +96,7 @@ components:
   backend:
     path: .
     kind: backend
-    commands: {test: mvnw.cmd -B -ntp -q test, build: mvnw.cmd -B -ntp -q -DskipTests package, run: powershell
+    commands: {test: .\mvnw.cmd -B -ntp -q test, build: .\mvnw.cmd -B -ntp -q -DskipTests package, run: powershell
         -ExecutionPolicy Bypass -File deploy.ps1}
   frontend:
     path: frontend
