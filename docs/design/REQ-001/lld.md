@@ -88,8 +88,9 @@ sequenceDiagram
   participant S as UserStore
   participant T as TokenService
   C->>A: POST /auth/login
+  A->>A: AuthController: missing username or password gives 400 Invalid request
   A->>U: login(credentials)
-  U->>U: normalise; null field gives 400 Invalid request
+  U->>U: normalise
   alt username fails BR-1 charset or password over 72 bytes
     U->>U: matchesDummy()
   else
