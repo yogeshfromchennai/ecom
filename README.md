@@ -12,7 +12,7 @@ Browser ──> frontend (Angular + nginx gateway, NodePort 30080)
 | product-service | Spring Boot 3.3, Java 21, Maven | 8080 |
 | cart-service | Spring Boot 3.3 + Spring Data Redis | 8080 |
 | order-service | Spring Boot 3.3, RestClient | 8080 |
-| frontend | Angular 18 (standalone, signals), nginx | 80 |
+| frontend | Angular 22 (standalone, signals), nginx | 80 |
 | redis | redis:7-alpine | 6379 |
 
 ## Deploy to minikube
@@ -38,7 +38,7 @@ kubectl delete namespace shopkube   # remove everything
 `.github/workflows/ci-cd.yml` runs on every push and pull request to `main`:
 
 1. **Backend**: checkout, JDK 21, `mvn -B verify` for all three services.
-2. **Frontend**: checkout, Node 20, Angular production build.
+2. **Frontend**: checkout, Node 22, Angular production build.
 3. **Deploy to minikube + e2e**: starts minikube on the runner, builds the images, applies
    `k8s/shopkube.yaml`, then lists products, adds to cart and checks out through the gateway,
    asserting the order is CONFIRMED, stock dropped and the cart emptied.
