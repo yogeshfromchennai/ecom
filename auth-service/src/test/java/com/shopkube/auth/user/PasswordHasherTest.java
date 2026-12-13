@@ -41,6 +41,17 @@ class PasswordHasherTest {
         assertThat(meters.get("auth.bcrypt").timer().count()).isEqualTo(1);
     }
 
+    @Test
+    void ops8_hash_and_verification_are_each_recorded_on_the_bcrypt_timer() { // REQ-001 OPS-8
+        PasswordHasher hasher = hasher(10);
+
+        String hash = hasher.hash("Passw0rdX");
+        assertThat(meters.get("auth.bcrypt").timer().count()).isEqualTo(1);
+
+        hasher.matches("Passw0rdX", hash);
+        assertThat(meters.get("auth.bcrypt").timer().count()).isEqualTo(2);
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {4, 9, 13})
     void ac9_cost_outside_10_to_12_is_refused(int cost) { // REQ-001 AC-9
