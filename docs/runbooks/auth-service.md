@@ -13,43 +13,64 @@ Never put a real value in git, chat, logs or a ticket.
 | `redis-auth` | `REDIS_PASSWORD` | yes | redis, auth-service, cart-service | Random hex or URL-safe base64. A `"` or `\` stops Redis from starting |
 | `auth-secrets` | `JWT_SECRET` | yes | auth-service | Random, at least 32 bytes, not a placeholder |
 | `auth-secrets` | `ADMIN_USERNAME` | no | auth-service | 3-32 characters: letters, digits, `.` `_` `-` |
-| `auth-secrets` | `ADMIN_PASSWORD` | no | auth-service | 8-72 characters, a letter and a digit; no `"` (PowerShell alters it) |
+| `auth-secrets` | `ADMIN_PASSWORD` | no | auth-service | 8-72 characters and at most 72 UTF-8 bytes, with a letter and a digit |
 
 Set both `ADMIN_*` keys or neither. With one or none, no admin is created and one warning is logged. An invalid value stops startup.
 
 ## Create the Secrets (before the first deploy)
 
+Values stay out of arguments, history and files. Use `create`, not `apply`: `apply` copies values into an annotation that `describe` prints.
+
+`create` fails if a Secret exists, so check first (to replace one, see rotation).
+
 ```powershell
 kubectl create namespace shopkube   # skip if it exists
+kubectl -n shopkube get secret
+```
 
+Run this function block first, in the same session as the create commands:
+
+```powershell
 function New-RandomHex([int]$Bytes) {
     $b = New-Object byte[] $Bytes
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
     -join ($b | ForEach-Object { $_.ToString('x2') })
+}
+
+function New-ShopSecret([string]$Name, [hashtable]$Values) {
+    $data = @{}
+    foreach ($key in $Values.Keys) {
+        $data[$key] = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Values[$key]))
+    }
+    @{ apiVersion = 'v1'; kind = 'Secret'; type = 'Opaque'
+       metadata = @{ name = $Name; namespace = 'shopkube' }
+       data = $data } | ConvertTo-Json | kubectl create -f -
 }
 ```
 
 `redis-auth`:
 
 ```powershell
-kubectl -n shopkube create secret generic redis-auth "--from-literal=REDIS_PASSWORD=$(New-RandomHex 32)"
+New-ShopSecret redis-auth @{ REDIS_PASSWORD = New-RandomHex 32 }
 ```
 
-`auth-secrets` with an admin (the prompt keeps the password out of shell history):
+`auth-secrets` with an admin (type the password only at the prompt):
 
 ```powershell
 $admin = (Get-Credential -Message 'ShopKube admin').GetNetworkCredential()
-kubectl -n shopkube create secret generic auth-secrets "--from-literal=JWT_SECRET=$(New-RandomHex 48)" "--from-literal=ADMIN_USERNAME=$($admin.UserName)" "--from-literal=ADMIN_PASSWORD=$($admin.Password)"
+New-ShopSecret auth-secrets @{
+    JWT_SECRET     = New-RandomHex 48
+    ADMIN_USERNAME = $admin.UserName
+    ADMIN_PASSWORD = $admin.Password
+}
 Remove-Variable admin
 ```
 
 Without an admin:
 
 ```powershell
-kubectl -n shopkube create secret generic auth-secrets "--from-literal=JWT_SECRET=$(New-RandomHex 48)"
+New-ShopSecret auth-secrets @{ JWT_SECRET = New-RandomHex 48 }
 ```
-
-The values are briefly visible in the local `kubectl` process arguments. Run this on a machine only you use.
 
 Check names and keys without printing values:
 
@@ -59,7 +80,7 @@ kubectl -n shopkube describe secret redis-auth auth-secrets
 
 ## Local run (`.env.example`)
 
-`auth-service/.env.example` lists these entries. Keep real values in your environment or an untracked file.
+Keep real values in your environment or in `auth-service/.env` (the app does not load it). Task T2 adds the `.gitignore` rule for `.env` and `.env.*`. First run `git check-ignore auth-service/.env`: if it prints nothing, do not put values there.
 
 ```
 JWT_SECRET=<generate-48-random-bytes>
@@ -83,13 +104,18 @@ BCRYPT_COST=10
 
 ```powershell
 $api = 'http://localhost:8081/api/auth'
-$body = @{ username = "smoke$(Get-Random -Maximum 99999)"; password = "Aa1$([guid]::NewGuid().ToString('N'))" } | ConvertTo-Json
+$user = "smoke$(Get-Random -Maximum 99999)"
+$pw = "Aa1$([guid]::NewGuid().ToString('N'))"
+$body = @{ username = $user; password = $pw } | ConvertTo-Json
 Invoke-RestMethod "$api/register" -Method Post -ContentType 'application/json' -Body $body
 $login = Invoke-RestMethod "$api/login" -Method Post -ContentType 'application/json' -Body $body
 Invoke-RestMethod "$api/me" -Headers @{ Authorization = "Bearer $($login.token)" }
+kubectl -n shopkube logs deploy/auth-service --since=10m | Select-String -SimpleMatch -Pattern $pw, $login.token, '$2a$', '$2b$'
 ```
 
-Pass: register and login succeed, `me` shows role `CUSTOMER`, and no password, hash or token appears in `kubectl -n shopkube logs deploy/auth-service`.
+Pass: register and login succeed, `me` shows `roles` containing `CUSTOMER`, and the last command (password, token or hash in logs) prints nothing.
+
+The smoke user stays in Redis. To delete it: `kubectl -n shopkube exec deploy/redis -- redis-cli del "auth:user:$user"`.
 
 ## Change or rotate a Secret
 
@@ -99,11 +125,11 @@ Delete the Secret, create it again (above), then restart its readers. Running po
 | --- | --- | --- |
 | `JWT_SECRET` | `kubectl -n shopkube rollout restart deploy/auth-service` | All tokens become invalid; `usernameHash` in logs changes |
 | `REDIS_PASSWORD` | `kubectl -n shopkube rollout restart deploy/redis deploy/auth-service deploy/cart-service` | Short outage; data stays |
-| `ADMIN_*` | `kubectl -n shopkube rollout restart deploy/auth-service` | An existing user is never overwritten |
+| `ADMIN_*` | `kubectl -n shopkube rollout restart deploy/auth-service` | An existing user is never overwritten, so a new `ADMIN_PASSWORD` has no effect until you delete the user (below) |
 
 Delete with `kubectl -n shopkube delete secret <name>`. Recreating `auth-secrets` replaces all its keys, so enter the admin values again.
 
-To change the admin password, delete the stored user first, then restart auth-service. Check the name, because this removes the account:
+For a new admin password, delete the user (check the name), then restart auth-service:
 
 ```powershell
 kubectl -n shopkube exec deploy/redis -- redis-cli del auth:user:<admin-username-in-lower-case>
@@ -111,7 +137,7 @@ kubectl -n shopkube exec deploy/redis -- redis-cli del auth:user:<admin-username
 
 ## Recovery
 
-Alerts are checked by hand. There is no alert manager.
+No alert manager: check by hand.
 
 | ID | Symptom | Alert threshold |
 | --- | --- | --- |
@@ -119,7 +145,7 @@ Alerts are checked by hand. There is no alert manager.
 | R2 | 503 on register or login, `store_error` | over 5 in 5 min |
 | R3 | Many login failures | over 50% for 10 min |
 | R4 | `startup_refused` | any |
-| R5 | Redis memory high | over 80% of 128 Mi |
+| R5 | Redis memory high | `used_memory` over 80% of `maxmemory` 64mb (about 51M) |
 
 ### R1: auth-service not ready
 
@@ -145,7 +171,8 @@ kubectl -n shopkube exec deploy/redis -- redis-cli ping
 ```
 
 - PVC not `Bound`: `kubectl -n shopkube describe pvc redis-data`.
-- `NOAUTH` or `WRONGPASS`: pods hold different passwords. Restart redis, auth-service and cart-service together (see rotation).
+- `NOAUTH` in an app log (no password was sent): check that its Deployment reads `REDIS_PASSWORD` from `redis-auth`.
+- `WRONGPASS` (wrong password): pods hold different values. Restart redis, auth-service and cart-service together (see rotation).
 - `OOM command not allowed`: see R5.
 
 ### R3: password guessing
@@ -169,15 +196,19 @@ kubectl -n shopkube logs deploy/auth-service --since=15m | Select-String 'login'
 | Error about `BCRYPT_COST` | Set 10-12 in `k8s/shopkube.yaml`, then `kubectl apply -f k8s/shopkube.yaml` |
 | Error about the admin username or password | Recreate `auth-secrets` to the rules above |
 
-Then `kubectl -n shopkube rollout restart deploy/auth-service`. If the log shows `admin_seed` with outcome `conflict`, a non-admin user already has the admin name. Delete that user (see rotation) and restart.
+Then `kubectl -n shopkube rollout restart deploy/auth-service`.
+
+Not a refused start: WARN `admin_seed` `conflict` means a non-admin has the admin name. Delete that user (see rotation) and restart.
 
 ### R5: Redis memory
 
 ```powershell
-kubectl -n shopkube exec deploy/redis -- redis-cli info memory
+kubectl -n shopkube exec deploy/redis -- redis-cli info memory | Select-String '^(used_memory|used_memory_human|maxmemory_human):'
 ```
 
-Redis refuses writes at `maxmemory` 64 MB (`noeviction`), which affects registration and carts. This is below the 128 Mi alert, so compare `used_memory` with `maxmemory`. To raise it, edit `--maxmemory` (and, if needed, the memory limit, keeping it well above) in `k8s/shopkube.yaml`, then `kubectl apply -f k8s/shopkube.yaml`.
+Act when `used_memory` is over 53687091 bytes (`51.20M`). At 64mb, writes fail (`noeviction`): registration and carts. This replaces operations.md's "80% of 128 Mi", which Redis never reaches.
+
+To raise the cap, edit `--maxmemory` in `k8s/shopkube.yaml` (keep the 128 Mi container limit well above it), then `kubectl apply -f k8s/shopkube.yaml`.
 
 ## Backup
 
@@ -186,10 +217,12 @@ There are no automatic backups. `minikube delete` destroys the data.
 ```powershell
 kubectl -n shopkube exec deploy/redis -- redis-cli --scan --pattern 'auth:user:*'
 $pod = kubectl -n shopkube get pod -l app=redis -o name
+Push-Location $HOME   # outside the repo
 kubectl cp "shopkube/$($pod -replace '^pod/',''):/data/appendonlydir" ./redis-backup
+Pop-Location
 ```
 
-The copy holds password hashes. Keep it out of the repo and delete it when done. A restore has not been designed or tested.
+`$HOME\redis-backup` holds password hashes: keep it out of the repo. When done: `Remove-Item -Recurse -Force "$HOME\redis-backup"`. Restore is untested.
 
 ## Rollback
 
