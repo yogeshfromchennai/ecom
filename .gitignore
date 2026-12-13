@@ -13,5 +13,10 @@ dist/
 .DS_Store
 Thumbs.db
 
+# Local environment files hold secrets; only the placeholder example is committed
+.env
+.env.*
+!.env.example
+
 # Jira credentials for the Agentic SDLC intake (never commit)
 jira.env
