@@ -22,8 +22,13 @@ final class CredentialRules {
     }
 
     /** Expects an already normalised value. */
+    static boolean isValidUsername(String normalised) {
+        return normalised != null && USERNAME.matcher(normalised).matches();
+    }
+
+    /** Expects an already normalised value. */
     static void requireValidUsername(String normalised) {
-        if (normalised == null || !USERNAME.matcher(normalised).matches()) {
+        if (!isValidUsername(normalised)) {
             throw new InvalidUsernameException();
         }
     }

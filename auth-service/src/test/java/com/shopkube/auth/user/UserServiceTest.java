@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mockingDetails;
 
+import com.shopkube.auth.AuthProperties;
+import com.shopkube.auth.audit.AuthAudit;
 import com.shopkube.auth.support.AuthSpringTestBase;
 import com.shopkube.auth.support.LogCapture;
 import java.util.ArrayList;
@@ -25,6 +27,8 @@ class UserServiceTest extends AuthSpringTestBase {
     private UserService service;
     @SpyBean
     private PasswordHasher hasher;
+    @Autowired
+    private AuthAudit audit;
 
     @Test
     void ac1_register_creates_a_customer_and_returns_a_view_without_the_hash() { // REQ-001 AC-1
@@ -238,6 +242,36 @@ class UserServiceTest extends AuthSpringTestBase {
         service.seedAdmin("admin", "Adm1nPassw0rd");
         assertThatThrownBy(() -> service.register(new Credentials("admin", "Passw0rdX")))
                 .isInstanceOf(UsernameTakenException.class);
+    }
+
+    @Test
+    void sec3_register_refuses_the_configured_admin_name_even_when_it_is_free() { // REQ-001 SEC-3
+        UserService withAdmin = new UserService(store, hasher, audit, clock,
+                new AuthProperties(null, 10, new AuthProperties.Admin("Root.Admin", "")));
+
+        assertThatThrownBy(() -> withAdmin.register(new Credentials("ROOT.admin", "Passw0rdX")))
+                .isInstanceOf(UsernameTakenException.class);
+
+        assertThat(store.isEmpty()).isTrue();
+    }
+
+    @Test
+    void ac6_login_with_a_password_over_72_bytes_fails_without_a_lookup() { // REQ-001 AC-6 (SEC-5)
+        clearInvocations(hasher);
+        store.setFailing(true);
+
+        assertThatThrownBy(() -> service.login(new Credentials("alice", "a1".repeat(37))))
+                .isInstanceOf(InvalidCredentialsException.class);
+
+        assertThat(bcryptChecks()).isEqualTo(1);
+    }
+
+    @Test
+    void ac7_login_with_missing_fields_fails_like_any_other_bad_login() { // REQ-001 AC-7
+        assertThatThrownBy(() -> service.login(new Credentials(null, "Passw0rdX")))
+                .isInstanceOf(InvalidCredentialsException.class);
+        assertThatThrownBy(() -> service.login(new Credentials("alice", null)))
+                .isInstanceOf(InvalidCredentialsException.class);
     }
 
     private int bcryptChecks() {
