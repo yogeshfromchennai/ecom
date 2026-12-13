@@ -29,10 +29,12 @@
 
 .PARAMETER Password
   Password for the throwaway users (8-72 characters, a letter and a digit). Default: LOADTEST_PASSWORD,
-  else a random one for this run. It is never printed.
+  else a random one for this run. It is never printed. To choose one, prefer LOADTEST_PASSWORD: a value given
+  on the command line shows in the process list and shell history.
 
 .PARAMETER AllowNonLocalHost
-  Accept a BaseUrl that is not a loopback address (for example a minikube node IP).
+  Accept a BaseUrl that is not a loopback address, as long as it resolves only to private IPv4 addresses
+  (10/8, 172.16/12, 192.168/16; for example a minikube node IP).
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File auth-service/loadtest/load-test.ps1 -CheckRedisMemory
@@ -76,8 +78,18 @@ if (-not [Uri]::TryCreate($BaseUrl, [UriKind]::Absolute, [ref]$uri) -or @('http'
     Stop-Run 'BaseUrl must be an absolute http or https URL.'
 }
 if ($uri.UserInfo) { Stop-Run 'BaseUrl must not contain credentials.' }
-if (-not $uri.IsLoopback -and -not $AllowNonLocalHost) {
-    Stop-Run "Refusing to load test '$($uri.Host)': not a local address. Never run this against production; for a minikube address add -AllowNonLocalHost."
+if (-not $uri.IsLoopback) {
+    if (-not $AllowNonLocalHost) {
+        Stop-Run "Refusing to load test '$($uri.Host)': not a local address. Never run this against production; for a minikube address add -AllowNonLocalHost."
+    }
+    foreach ($address in [Net.Dns]::GetHostAddresses($uri.DnsSafeHost)) {
+        $b = $address.GetAddressBytes()
+        $isPrivate = $b.Length -eq 4 -and ($b[0] -eq 10 -or ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) -or
+            ($b[0] -eq 192 -and $b[1] -eq 168))
+        if (-not $isPrivate -and -not [Net.IPAddress]::IsLoopback($address)) {
+            Stop-Run "Refusing to load test '$($uri.Host)': $address is not a private address."
+        }
+    }
 }
 if (-not $Password) {
     $Password = 'Lt1-' + [Guid]::NewGuid().ToString('N')
@@ -131,17 +143,19 @@ namespace ShopKube.LoadTest
             this.baseUrl = baseUrl.TrimEnd('/');
         }
 
-        // Open loop: request i starts at i / ratePerSecond, however slow earlier requests are.
+        // Open loop: request i is due at i / ratePerSecond, however slow earlier requests are. Its latency counts
+        // from that due time, so a client that falls behind does not hide the delay.
         public void AtRate(Call[] calls, double ratePerSecond)
         {
             List<Task> running = new List<Task>();
             Stopwatch clock = Stopwatch.StartNew();
             for (int i = 0; i < calls.Length; i++)
             {
-                int wait = (int)(i * 1000.0 / ratePerSecond - clock.ElapsedMilliseconds);
+                double due = i * 1000.0 / ratePerSecond;
+                int wait = (int)(due - clock.ElapsedMilliseconds);
                 if (wait > 0) { Thread.Sleep(wait); }
                 Call call = calls[i];
-                running.Add(Task.Run(() => Send(call)));
+                running.Add(Task.Run(() => Send(call, clock, due)));
             }
             Task.WaitAll(running.ToArray());
         }
@@ -157,16 +171,15 @@ namespace ShopKube.LoadTest
                 Call call = item;
                 running.Add(Task.Run(async () =>
                 {
-                    try { await Send(call).ConfigureAwait(false); }
+                    try { await Send(call, Stopwatch.StartNew(), 0).ConfigureAwait(false); }
                     finally { slots.Release(); }
                 }));
             }
             Task.WaitAll(running.ToArray());
         }
 
-        private async Task Send(Call call)
+        private async Task Send(Call call, Stopwatch clock, double startMillis)
         {
-            Stopwatch watch = Stopwatch.StartNew();
             try
             {
                 using (HttpRequestMessage request = new HttpRequestMessage(new HttpMethod(call.Method), baseUrl + call.Path))
@@ -184,7 +197,7 @@ namespace ShopKube.LoadTest
             {
                 call.Error = failure.GetBaseException().Message;
             }
-            call.Millis = watch.Elapsed.TotalMilliseconds;
+            call.Millis = clock.Elapsed.TotalMilliseconds - startMillis;
         }
     }
 }
@@ -205,7 +218,7 @@ if ($PSVersionTable.PSVersion.Major -lt 6) {
     [Net.ServicePointManager]::UseNagleAlgorithm = $false
 }
 
-$runner = New-Object ShopKube.LoadTest.Runner($BaseUrl, 30)
+$runner = [ShopKube.LoadTest.Runner]::new($BaseUrl, 30)
 $runId = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $failures = New-Object System.Collections.Generic.List[string]
 
@@ -260,6 +273,15 @@ function Test-Latency($Calls, [string]$Name, [int]$TargetMillis) {
     }
 }
 
+function Get-RedisUsedMiB {
+    # The context is pinned so that a kubectl pointing at another cluster is never touched.
+    $info = & kubectl --context minikube -n shopkube exec deploy/redis -- redis-cli info memory
+    if ($LASTEXITCODE -ne 0) { Stop-Run 'Could not read Redis memory from minikube.' }
+    $used = [regex]::Match(($info -join "`n"), '(?m)^used_memory:(\d+)')
+    if (-not $used.Success) { Stop-Run 'Redis did not report used_memory.' }
+    return [double]$used.Groups[1].Value / 1MB
+}
+
 # --- 1. Smoke ----------------------------------------------------------------------------------------------------
 
 Write-Host "Target $BaseUrl, run id $runId"
@@ -269,6 +291,8 @@ $null = Invoke-Once (New-CredentialCall 'register' $probe) 201
 $token = (Invoke-Once (New-CredentialCall 'login' $probe) 200).token
 $me = Invoke-Once (New-Call 'me' 'GET' '/auth/me' '' $token) 200
 if ($me.username -ne $probe) { Stop-Run '/auth/me did not return the user that logged in.' }
+# Fail now, not after the load phases, if Redis cannot be read.
+if ($CheckRedisMemory) { $null = Get-RedisUsedMiB }
 
 # --- 2. Capacity -------------------------------------------------------------------------------------------------
 
@@ -326,12 +350,7 @@ Test-Latency $meCalls 'me' 100
 # --- 5. Redis memory ---------------------------------------------------------------------------------------------
 
 if ($CheckRedisMemory) {
-    # The context is pinned so that a kubectl pointing at another cluster is never touched.
-    $info = & kubectl --context minikube -n shopkube exec deploy/redis -- redis-cli info memory
-    if ($LASTEXITCODE -ne 0) { Stop-Run 'Could not read Redis memory from minikube.' }
-    $used = [regex]::Match(($info -join "`n"), '(?m)^used_memory:(\d+)')
-    if (-not $used.Success) { Stop-Run 'Redis did not report used_memory.' }
-    $usedMiB = [double]$used.Groups[1].Value / 1MB
+    $usedMiB = Get-RedisUsedMiB
     $limitMiB = 128 * 0.8
     Write-Host ('Redis used memory: {0:N1} MiB (target < {1:N1} MiB)' -f $usedMiB, $limitMiB)
     if ($usedMiB -ge $limitMiB) { $failures.Add(('Redis memory {0:N1} MiB is not under {1:N1} MiB' -f $usedMiB, $limitMiB)) }
