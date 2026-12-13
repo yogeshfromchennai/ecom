@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  # 1. Compile and test the three Spring Boot services (Maven aggregator at repo root)
+  # 1. Compile and test the Spring Boot services (Maven aggregator at repo root)
   backend:
     name: Backend (Maven)
     runs-on: ubuntu-latest
@@ -62,7 +62,7 @@ jobs:
         run: |
           # Build directly inside minikube (the runner's own buildx builder can't target minikube's daemon)
           set -o pipefail
-          for svc in product-service cart-service order-service frontend; do
+          for svc in product-service cart-service order-service auth-service frontend; do
             if ! minikube image build -t shopkube/$svc:1.0 ./$svc 2>&1 | tee build-$svc.log; then
               # Surface the tail of the failing build as an annotation (visible without opening the log)
               msg=$(tail -n 40 build-$svc.log | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
@@ -70,6 +70,22 @@ jobs:
               exit 1
             fi
           done
+      # REL-3: the manifests read these Secrets. Values are random per run, masked, and reach
+      # kubectl on stdin, so they are never in the repo, the log or a process argument.
+      - name: Create throwaway Secrets
+        run: |
+          set -euo pipefail
+          redis_password=$(openssl rand -hex 32)
+          jwt_secret=$(openssl rand -hex 48)
+          echo "::add-mask::$redis_password"
+          echo "::add-mask::$jwt_secret"
+          kubectl create namespace shopkube --save-config
+          create_secret() {
+            printf 'apiVersion: v1\nkind: Secret\nmetadata: {name: %s, namespace: shopkube}\nstringData: {%s: "%s"}\n' "$@" |
+              kubectl create -f -
+          }
+          create_secret redis-auth REDIS_PASSWORD "$redis_password"
+          create_secret auth-secrets JWT_SECRET "$jwt_secret"
       - name: Deploy
         run: |
           kubectl apply -f k8s/shopkube.yaml
@@ -88,12 +104,51 @@ jobs:
           echo "$ORDER" | jq -e '.status == "CONFIRMED"'
           curl -fsS http://localhost:8080/api/products/1 | jq -e '.stock == 23'
           curl -fsS http://localhost:8080/api/cart/ci-user | jq -e '.items | length == 0'
+      # REL-3: no `set -x` here, it would print the password and token.
+      - name: End-to-end test (register, login, me, 401)
+        run: |
+          set -euo pipefail
+          kubectl -n shopkube port-forward svc/frontend 8081:80 >/dev/null 2>&1 &
+          sleep 5
+          api=http://localhost:8081/api/auth
+          out="$RUNNER_TEMP/auth-response.json"
+          user="ci$(openssl rand -hex 4)"
+          password="Aa1$(openssl rand -hex 16)"
+          echo "::add-mask::$password"
+
+          # expect <status> <jq filter> <curl args...>; the response body is never printed
+          expect() {
+            local want=$1 filter=$2 got
+            shift 2
+            got=$(curl -sS -o "$out" -w '%{http_code}' "$@")
+            if [ "$got" != "$want" ] || ! jq -e "$filter" "$out" >/dev/null; then
+              echo "::error title=auth e2e failed::${!#}: expected $want and $filter, got $got"
+              exit 1
+            fi
+            echo "ok: ${!#} -> $got"
+          }
+          # credentials <username> <password>, sent to curl on stdin
+          credentials() { printf '{"username":"%s","password":"%s"}' "$1" "$2"; }
+          json='Content-Type: application/json'
+          me=".username == \"$user\" and .roles == [\"CUSTOMER\"]"
+
+          credentials "$user" "$password" | expect 201 "$me" -H "$json" -d @- "$api/register"
+          credentials "$user" "$password" |
+            expect 200 '(.token | length > 0) and .roles == ["CUSTOMER"]' -H "$json" -d @- "$api/login"
+          token=$(jq -r .token "$out")
+          echo "::add-mask::$token"
+          printf 'Authorization: Bearer %s' "$token" | expect 200 "$me" -H @- "$api/me"
+
+          denied='. == {"error":"Invalid username or password"}'
+          credentials "$user" "${password}x" | expect 401 "$denied" -H "$json" -d @- "$api/login"
+          credentials "${user}x" "$password" | expect 401 "$denied" -H "$json" -d @- "$api/login"
+          expect 401 '. == {"error":"Unauthorized"}' "$api/me"
       - name: Diagnostics on failure
         if: failure()
         run: |
           kubectl -n shopkube get pods -o wide || true
           kubectl -n shopkube describe pods || true
-          for d in product-service cart-service order-service frontend; do
+          for d in redis product-service cart-service order-service auth-service frontend; do
             echo "=== $d ==="; kubectl -n shopkube logs deploy/$d --tail=100 || true
           done
 
@@ -108,7 +163,7 @@ jobs:
       packages: write
     strategy:
       matrix:
-        service: [product-service, cart-service, order-service, frontend]
+        service: [product-service, cart-service, order-service, auth-service, frontend]
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v3
