@@ -32,6 +32,8 @@ integrations:
     pot: ecom
     commands: [potpie]
   auto_push: true
+  auto_pr: true
+  auto_merge: true
 stages:
   requirements:
     enabled: true
