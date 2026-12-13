@@ -1,6 +1,7 @@
 package com.shopkube.auth.token;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.shopkube.auth.AuthProperties;
@@ -28,7 +29,11 @@ class JwtConfigTest {
     private final Instant now = MutableClock.START;
 
     private JwtConfig config(String secret) {
-        AuthProperties properties = new AuthProperties(new AuthProperties.Jwt(secret, 3600), 10, null);
+        return config(secret, 3600);
+    }
+
+    private JwtConfig config(String secret, long ttlSeconds) {
+        AuthProperties properties = new AuthProperties(new AuthProperties.Jwt(secret, ttlSeconds), 10, null);
         return new JwtConfig(properties, new AuthAudit(properties, clock, new SimpleMeterRegistry()));
     }
 
@@ -68,7 +73,20 @@ class JwtConfigTest {
     @Test
     void ac13_key_length_is_counted_in_utf8_bytes() { // REQ-001 AC-13
         // 16 characters, 32 bytes.
-        config("éè".repeat(8));
+        assertThatCode(() -> config("éè".repeat(8))).doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0, -1})
+    void br6_non_positive_ttl_is_refused_with_one_audit_line(long ttlSeconds) { // REQ-001 BR-6, OPS-6
+        try (LogCapture logs = new LogCapture()) {
+            assertThatThrownBy(() -> config(TestKeys.SECRET, ttlSeconds))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("JWT_TTL_SECONDS must be greater than zero");
+
+            assertThat(logs.appWarnings()).hasSize(1);
+            assertThat(LogCapture.text(logs.appWarnings())).contains("startup_refused");
+        }
     }
 
     @Test
