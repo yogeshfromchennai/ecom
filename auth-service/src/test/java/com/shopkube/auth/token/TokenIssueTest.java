@@ -31,7 +31,7 @@ class TokenIssueTest {
 
         Jwt jwt = config.jwtDecoder(clock).decode(issued.token());
 
-        assertThat(jwt.getHeaders()).containsEntry("alg", "HS256");
+        assertThat(jwt.getHeaders()).containsEntry("alg", "HS256").containsEntry("typ", "JWT");
         assertThat(jwt.getClaims().keySet()).containsExactlyInAnyOrder("sub", "roles", "iat", "exp");
         assertThat(jwt.getSubject()).isEqualTo("alice");
         assertThat(jwt.getClaimAsStringList("roles")).containsExactly("ADMIN", "CUSTOMER");

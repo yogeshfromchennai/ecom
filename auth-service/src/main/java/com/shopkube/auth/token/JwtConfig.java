@@ -22,7 +22,6 @@ import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
@@ -30,8 +29,9 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
 /**
- * The HS256 key, encoder and decoder. A weak or missing {@code JWT_SECRET} refuses startup (AC-13, SEC-2)
- * after one {@code startup_refused} audit line; no message ever contains the key.
+ * The HS256 key, encoder and decoder. A weak or missing {@code JWT_SECRET} (AC-13, SEC-2) or a
+ * {@code JWT_TTL_SECONDS} that is not positive refuses startup after one {@code startup_refused} audit line;
+ * no message ever contains the key.
  */
 @Configuration
 public class JwtConfig {
@@ -40,7 +40,8 @@ public class JwtConfig {
     private static final String PLACEHOLDER_WORD = "changeme";
     private static final String TOO_SHORT = "JWT_SECRET must be set and at least 32 bytes";
     /** Distinct from {@link #TOO_SHORT} (OPS-6) while still telling the operator the requirement. */
-    private static final String PLACEHOLDER = "JWT_SECRET must not be a placeholder value: " + TOO_SHORT;
+    private static final String PLACEHOLDER = "JWT_SECRET must not be a placeholder value (" + TOO_SHORT + ")";
+    private static final String BAD_TTL = "JWT_TTL_SECONDS must be greater than zero";
     private static final Duration CLOCK_SKEW = Duration.ofSeconds(60);
     private static final Set<String> KNOWN_ROLES =
             Arrays.stream(Role.values()).map(Role::name).collect(Collectors.toUnmodifiableSet());
@@ -50,6 +51,10 @@ public class JwtConfig {
     public JwtConfig(AuthProperties properties, AuthAudit audit) {
         String secret = properties.jwt().secret();
         String problem = problemWith(secret);
+        if (problem == null && properties.jwt().ttlSeconds() <= 0) {
+            // Such tokens would be expired when issued.
+            problem = BAD_TTL;
+        }
         if (problem != null) {
             audit.startupRefused();
             throw new IllegalStateException(problem);
