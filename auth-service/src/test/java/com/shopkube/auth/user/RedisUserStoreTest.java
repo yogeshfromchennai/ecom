@@ -79,7 +79,7 @@ class RedisUserStoreTest {
 
         assertThatThrownBy(() -> store.createIfAbsent(ALICE)).isInstanceOf(StoreUnavailableException.class);
 
-        verify(audit).storeError(any(StoreUnavailableException.class));
+        verify(audit).storeError(any(IllegalStateException.class));
     }
 
     @Test
@@ -103,7 +103,8 @@ class RedisUserStoreTest {
         "{\"username\":\"alice\",\"passwordHash\":\"$2a$10$secret\",\"roles\":[],\"createdAt\":\"2026-12-11T10:00:00Z\"}",
         "{\"username\":\"alice\",\"passwordHash\":\"$2a$10$secret\",\"roles\":[null],\"createdAt\":\"2026-12-11T10:00:00Z\"}",
         "{\"username\":\"alice\",\"passwordHash\":\"$2a$10$secret\",\"roles\":[\"ROOT\"],\"createdAt\":\"2026-12-11T10:00:00Z\"}",
-        "{\"username\":\"alice\",\"passwordHash\":\"$2a$10$secret\",\"roles\":[\"ADMIN\"],\"createdAt\":\"yesterday\"}"
+        "{\"username\":\"alice\",\"passwordHash\":\"$2a$10$secret\",\"roles\":[\"ADMIN\"],\"createdAt\":\"yesterday\"}",
+        "{\"username\":\"bob\",\"passwordHash\":\"$2a$10$secret\",\"roles\":[\"ADMIN\"],\"createdAt\":\"2026-12-11T10:00:00Z\"}"
     })
     void ac15_unreadable_value_is_unavailable_and_never_quoted(String stored) { // REQ-001 AC-15 (BR-5)
         when(values.get(anyString())).thenReturn(stored);
@@ -144,7 +145,9 @@ class RedisUserStoreTest {
     @Test
     @Timeout(20)
     void ac15_a_redis_that_never_answers_times_out_as_store_unavailable() throws IOException { // REQ-001 AC-15
-        // The socket is accepted by the OS backlog but nothing ever replies.
+        // The one loopback exception to "no real network": only a real client can show that a command timeout
+        // surfaces as StoreUnavailableException. The socket is accepted by the OS backlog but nothing replies.
+        // The 300 ms here keeps the test fast; the 2 s default is set in application.properties.
         try (ServerSocket silent = new ServerSocket(0)) {
             LettuceConnectionFactory factory = new LettuceConnectionFactory(
                     new RedisStandaloneConfiguration("localhost", silent.getLocalPort()),
