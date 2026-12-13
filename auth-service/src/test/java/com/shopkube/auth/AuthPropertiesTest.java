@@ -10,7 +10,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 class AuthPropertiesTest {
 
     @Test
-    void sec2_to_string_never_prints_the_key_or_admin_credentials() { // REQ-001 SEC-2
+    void sec6_to_string_never_prints_the_key_or_admin_credentials() { // REQ-001 BR-5, SEC-6
         AuthProperties properties = new AuthProperties(
                 new AuthProperties.Jwt("test-signing-key-value", 3600), 10,
                 new AuthProperties.Admin("test-admin-name", "test-admin-pass1"));
@@ -22,7 +22,7 @@ class AuthPropertiesTest {
     }
 
     @Test
-    void ac13_missing_groups_bind_to_blank_values_and_default_ttl() { // REQ-001 AC-13
+    void ops5_missing_groups_become_blank_values_and_default_ttl() { // REQ-001 OPS-5
         AuthProperties properties = new AuthProperties(null, 10, null);
 
         assertThat(properties.jwt().secret()).isEmpty();
@@ -32,7 +32,7 @@ class AuthPropertiesTest {
     }
 
     @Test
-    void ac14_null_values_become_blank() { // REQ-001 AC-14
+    void ops5_null_values_become_blank() { // REQ-001 OPS-5
         assertThat(new AuthProperties.Jwt(null, 60).secret()).isEmpty();
         assertThat(new AuthProperties.Admin(null, null)).isEqualTo(new AuthProperties.Admin("", ""));
     }
@@ -51,6 +51,19 @@ class AuthPropertiesTest {
                     assertThat(context.getEnvironment().getProperty("spring.data.redis.timeout")).isEqualTo("1500ms");
                     assertThat(context.getEnvironment().getProperty("management.endpoints.web.exposure.include"))
                             .isEqualTo("health,metrics");
+                });
+    }
+
+    @Test
+    void ops5_unset_ttl_and_cost_bind_to_their_defaults() { // REQ-001 OPS-5
+        // No application.properties here, so only the defaults declared on AuthProperties apply.
+        new ApplicationContextRunner()
+                .withUserConfiguration(Binding.class)
+                .withPropertyValues("auth.jwt.secret=test-signing-key-value")
+                .run(context -> {
+                    AuthProperties properties = context.getBean(AuthProperties.class);
+                    assertThat(properties.jwt().ttlSeconds()).isEqualTo(3600);
+                    assertThat(properties.bcryptCost()).isEqualTo(10);
                 });
     }
 
