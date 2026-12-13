@@ -92,7 +92,7 @@ components:
   backend:
     path: .
     kind: backend
-    commands: {test: mvnw.cmd -B -ntp -q test, build: mvnw.cmd -B -ntp -q -DskipTests package, run: powershell
+    commands: {test: .\mvnw.cmd -B -ntp -q test, build: .\mvnw.cmd -B -ntp -q -DskipTests package, run: powershell
         -ExecutionPolicy Bypass -File deploy.ps1}
   frontend:
     path: frontend
