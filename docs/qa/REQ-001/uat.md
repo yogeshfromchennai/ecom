@@ -12,7 +12,7 @@ Run: 2026-12-14, local auth-service on port 8104 (no Redis, no Docker). `sdlc en
 | --- | --- | --- | --- | --- | --- |
 | 1 Register, login, decode, me | Shopper (CUSTOMER) | Register alice, log in, decode token, call me | 201, then 200 with sub=alice and CUSTOMER | Not run: needs Redis. Validation paths of register checked (see below) | NOT RUN |
 | 2 Wrong password vs unknown user | Shopper | Log in with wrong password and unknown user | Identical 401 | Not run: no user exists. Unknown user gives 503 without Redis, so not comparable | NOT RUN |
-| 3 Admin survives pod restart | Admin | Seed admin, restart, log in as admin and alice | Both log in after restart | Not run: needs Redis. Seed risk recorded as D1 | NOT RUN |
+| 3 Admin survives pod restart | Admin | Seed admin, restart, log in as admin and alice | Both log in after restart | Not run on real Redis. D1 retest 2026-12-14 (fake Redis, Maven harness): admin seeded once Redis returns, no restart, login as ADMIN | NOT RUN (D1 verified on fake Redis) |
 | 4 Start without signing key | Operator | Start with no JWT_SECRET | Refuses to start, key not shown | Exit 1: "JWT_SECRET must be set and at least 32 bytes"; no key in output | PASS |
 | Extra: messages on bad input | Shopper | Weak password, bad username, me with no or malformed token, login without password, non-JSON type, unknown path, actuator env | Exact messages in AC-4, AC-5, AC-11 and api.md | All match: 400, 400, 401 Unauthorized with WWW-Authenticate, 400 Invalid request, 415, 404; /actuator/env 404 | PASS |
 | Extra: 1 KB body cap | Shopper | Send a body over 1 KB | 413 Request too large | Not run: shell command refused by permission system (not retried). Verifier recorded PASS earlier | NOT RUN |
@@ -28,7 +28,7 @@ Run: 2026-12-14, local auth-service on port 8104 (no Redis, no Docker). `sdlc en
 Messages: validation and auth-failure texts are clear to a shopper. A 503 shows "Service unavailable" with no retry guidance (per spec).
 
 ## Defects
-- D1 (medium, AC-12): admin seed skipped when Redis is down at boot; one WARN, no retry, readiness stays UP.
+- D1 (medium, AC-12, blocker): admin seed skipped when Redis is down at boot. Retest 2026-12-14: VERIFIED on fake Redis (Maven harness `QaBlackBoxTest,AdminSeederTest`, 0 failures; the fake Redis is not real Redis). Real Redis still unverified.
 - D2 (low, AC-2): 503 attempts on register and login are missing from the outcome counters, so the success ratio hides outages.
 
 ## Blockers

@@ -30,7 +30,7 @@ Unconfirmed suspicion: `lld.md` lower-cases before the BR-1 check, so Kelvin sig
 - Refused: three compound `cd && ... && curl --next` calls (C2-C4), not retried. Rerun needs them permitted, plus Redis.
 - `sdlc env up` ran `deploy.ps1`; its log shows a stop at the Secret check (`redis-auth` missing), before build, apply or restart. No Secret or workload changed.
 - `sdlc env down qa-exploratory-tester` fails on Windows (`os.killpg`). Left: env record, temp data folder, `ng serve` on 8203 (pids 24384, 3036).
-- The 8103 instance (pid 24424) cannot be stopped from this shell; its 15-minute background limit ends it.
+- The 8103 instance was stopped by its 15-minute background limit.
 
 ## Defects
 - none recorded
