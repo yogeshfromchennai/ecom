@@ -314,13 +314,67 @@ class QaBlackBoxTest {
         assertThat(redis.data).isEmpty();
     }
 
-    private static ConfigurableApplicationContext boot(int redisPort, String key, String admin, String password) {
+    // REQ-001 AC-12 AC-14 (defect D1): Redis down at boot, the admin is seeded once it comes back, no restart
+    @Test
+    void admin_is_seeded_when_redis_recovers_after_boot(CapturedOutput output) throws IOException {
+        int port = redis.port();
+        Map<String, String> data = redis.data;
+        app.close();
+        redis.close();
+        data.clear();
+
+        int from = output.getAll().length();
+        app = boot(port, KEY, "qaadmin", ADMIN_PASSWORD, "--ADMIN_SEED_RETRY_MS=200");
+        base = baseOf(app); // the service started although the seed could not run
+        assertThat(get("/actuator/health/readiness").statusCode()).isEqualTo(200);
+        assertThat(data).isEmpty();
+
+        redis = new FakeRedis(port, data);
+        for (int i = 0; i < 100 && !data.containsKey("auth:user:qaadmin"); i++) {
+            sleep(100);
+        }
+
+        assertThat(data).containsOnlyKeys("auth:user:qaadmin");
+        assertThat(login("qaadmin", ADMIN_PASSWORD).body()).contains("\"roles\":[\"ADMIN\"]");
+        sleep(600); // several retry periods: a finished seed is not attempted again
+        assertThat(output.getAll().substring(from))
+                .contains("\"outcome\":\"failed\"}")
+                .containsOnlyOnce("\"outcome\":\"created\"}")
+                .doesNotContain("\"outcome\":\"skipped\"", ADMIN_PASSWORD, hashOf("qaadmin"));
+    }
+
+    // REQ-001 AC-12 (defect D1): a retried seed leaves an existing admin untouched
+    @Test
+    void retried_seed_does_not_overwrite_an_existing_admin(CapturedOutput output) throws IOException {
+        int port = redis.port();
+        Map<String, String> data = redis.data;
+        String admin = data.get("auth:user:qaadmin");
+        app.close();
+        redis.close();
+
+        int from = output.getAll().length();
+        app = boot(port, KEY, "qaadmin", "Changed1Password", "--ADMIN_SEED_RETRY_MS=200");
+        base = baseOf(app);
+        redis = new FakeRedis(port, data);
+        for (int i = 0; i < 100 && !output.getAll().substring(from).contains("\"outcome\":\"skipped\""); i++) {
+            sleep(100);
+        }
+
+        assertThat(output.getAll().substring(from)).contains("\"outcome\":\"skipped\"")
+                .doesNotContain("Changed1Password");
+        assertThat(data).containsOnlyKeys("auth:user:qaadmin").containsEntry("auth:user:qaadmin", admin);
+    }
+
+    private static ConfigurableApplicationContext boot(int redisPort, String key, String admin, String password,
+            String... extra) {
+        List<String> args = new ArrayList<>(List.of("--server.port=0", "--spring.data.redis.host=localhost",
+                "--spring.data.redis.port=" + redisPort, "--spring.data.redis.password=", "--auth.jwt.secret=" + key,
+                "--auth.admin.username=" + admin, "--auth.admin.password=" + password));
+        args.addAll(List.of(extra));
         return new SpringApplicationBuilder(AuthServiceApplication.class)
                 // keep test-only @TestConfiguration fakes out of the component scan
                 .initializers(c -> c.getBeanFactory().registerSingleton("qaExcludeTestFakes", new ExcludeTestFakes()))
-                .run("--server.port=0", "--spring.data.redis.host=localhost", "--spring.data.redis.port=" + redisPort,
-                        "--spring.data.redis.password=", "--auth.jwt.secret=" + key, "--auth.admin.username=" + admin,
-                        "--auth.admin.password=" + password);
+                .run(args.toArray(new String[0]));
     }
 
     static final class ExcludeTestFakes extends TypeExcludeFilter {
