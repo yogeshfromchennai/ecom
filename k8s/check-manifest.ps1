@@ -56,6 +56,12 @@ $policyOk = $netpol -match 'policyTypes:\s*\[Ingress\]' -and $netpol -match 'app
     $netpol -match 'port:\s*6379' -and ([regex]::Matches($netpol, 'podSelector').Count -eq 3)
 Check $policyOk 'SEC-7 NetworkPolicy: Redis ingress only from auth-service and cart-service on 6379'
 
+# REQ-004: cart-service and order-service verify tokens with the same signing key, from the Secret
+$order  = Get-Doc 'Deployment' 'order-service'
+$jwtRef = 'name:\s*JWT_SECRET\s*\r?\n\s*valueFrom:\s*\{\s*secretKeyRef:\s*\{\s*name:\s*auth-secrets,\s*key:\s*JWT_SECRET\s*\}'
+Check ($cart -match $jwtRef) 'REQ-004 cart-service JWT_SECRET via secretKeyRef'
+Check ($order -match $jwtRef) 'REQ-004 order-service JWT_SECRET via secretKeyRef'
+
 # REL-4: auth-service rolls out before the frontend
 $iAuth = $text.IndexOf('name: auth-service, namespace: shopkube')
 $iFront = $text.IndexOf('name: frontend, namespace: shopkube')
