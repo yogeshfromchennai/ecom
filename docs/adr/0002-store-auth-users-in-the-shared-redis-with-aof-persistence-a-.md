@@ -34,3 +34,11 @@ We will store users in the existing Redis under `auth:user:<username>`, enable A
 - Easier: one datastore to operate; atomic create without locks.
 - Harder: cart-service gains a `REDIS_PASSWORD` setting; Redis Deployment uses `Recreate` strategy (RWO volume).
 - Follow-up: when REQ-005 brings PostgreSQL, decide whether users move there (would supersede this ADR).
+
+Found in the build (2026-12-14, REQ-001; decision unchanged):
+- `maxmemory 64mb` with `noeviction`: when full, registration and login fail (503) and cart writes fail too. The design's 128 Mi is the container limit, not the Redis cap. Watch `used_memory` (runbook R5).
+- The password reaches Redis through a file on an in-memory `emptyDir` loaded with `--include`, and `redis-cli` uses `REDISCLI_AUTH`. It is never in argv.
+- `deploy.ps1` restarts every deployment, so Redis restarts on each deploy. AOF keeps the data, but each deploy has a short outage.
+- NetworkPolicy `redis-allow-auth-cart` limits Redis ingress to auth and cart pods. It is enforced only if the cluster's CNI enforces policies.
+- PVC snapshots and AOF files hold password hashes. Restore from backup is untested (runbook).
+- Uniqueness is only the `SET NX` on the key. The configured admin name is reserved for register (409), so no one can take it before the seed.
