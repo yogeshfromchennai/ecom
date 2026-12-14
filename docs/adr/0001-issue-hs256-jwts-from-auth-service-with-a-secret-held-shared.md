@@ -34,3 +34,9 @@ We will sign JWTs with HS256 using a 32+ byte key from Secret `auth-secrets` (en
 - Easier: REQ-002 reuses `spring-boot-starter-oauth2-resource-server` with one property-driven decoder.
 - Harder: compromise of any verifying pod exposes the signing key; key rotation logs everyone out.
 - Follow-up: revisit RS256 + JWKS (Option 2) if services or teams multiply, or if the key reaches more than three services.
+
+Found in the build (2026-12-14, REQ-001; decision unchanged):
+- Verifiers must not use Spring defaults. The auth-service decoder pins HS256, requires `exp`, a non-blank `sub` and `roles` limited to `CUSTOMER` or `ADMIN`, and allows 60 s clock skew (`token/JwtConfig`). Spring's default timestamp check accepts a token without `exp`. REQ-002 must copy these rules.
+- The same key also derives the audit username hash (HMAC-SHA256, SEC-8, `audit/UsernameHasher`). Anyone with `JWT_SECRET` can match usernames in logs. Rotating the key changes the hashes as well as the tokens.
+- Startup refuses a key that is blank, `changeme`, a single repeated character, or under 32 bytes (`token/JwtConfig`). Messages never print the key.
+- Build uses Spring Boot 3.3.13, not 3.3.5 as in the spec. 3.3.x is out of OSS support; the accepted gap is in `specs/REQ-001.md` Decisions.

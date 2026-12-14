@@ -1,0 +1,292 @@
+openapi: 3.1.0
+info:
+  title: ShopKube auth-service
+  version: 1.0.0
+  summary: Register, log in and read the current user.
+  description: |
+    Hand-written contract for auth-service as built in REQ-001 (auth-service does not generate OpenAPI).
+    Clients call nginx at `/api/auth/...`; nginx strips `/api` and the service serves `/auth/...`.
+    Every error body is `{"error": "<message>"}`: fixed text, never echoing input, no error codes.
+    Known differences from the design are listed in `docs/api/README.md`.
+servers:
+  - url: /api
+    description: Through the nginx gateway (frontend Service, NodePort 30080 on minikube)
+tags:
+  - name: auth
+paths:
+  /auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      summary: Create a CUSTOMER account
+      description: |
+        Usernames are lower-cased before validation and storage, so `ALICE` and `alice` are the same account.
+        A `roles` field in the body is ignored: registration always gives `CUSTOMER` (BR-3).
+        The configured ADMIN username is reserved: registering it gives 409 even before the admin is seeded (SEC-3).
+        The response has no `Location` header: there is no per-user resource URL.
+        Not idempotent: a repeat gives 409 and changes nothing.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              username: alice
+              password: Passw0rdX
+      responses:
+        '201':
+          description: Account created. `Cache-Control: no-store`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserView'
+              example:
+                username: alice
+                roles: [CUSTOMER]
+        '400':
+          description: |
+            Username or password breaks the rules, or the body is missing, malformed, or has a field of the wrong type.
+            Checked before any store call; no user is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                username:
+                  value: { error: 'Username must be 3-32 characters: letters, digits, . _ -' }
+                password:
+                  value: { error: 'Password must be 8-72 characters and contain a letter and a digit' }
+                invalidRequest:
+                  value: { error: Invalid request }
+        '409':
+          description: Username already taken, compared case-insensitively, or reserved for the admin.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Username already taken
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Exchange credentials for a JWT
+      description: |
+        Unknown username and wrong password give the same 401 body, status and close timing (BR-4).
+        Login does not check username format: a malformed username also gets the 401.
+        A missing `username` or `password` is a 400, not a failed login.
+        Each successful call issues a new token; earlier tokens stay valid until they expire.
+        The token is HS256, lifetime 1 hour, with claims `sub`, `roles`, `iat`, `exp` (ADR-0001).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              username: alice
+              password: Passw0rdX
+      responses:
+        '200':
+          description: Authenticated. `Cache-Control: no-store`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              example:
+                token: eyJhbGciOiJIUzI1NiJ9.<payload>.<signature>
+                expiresAt: '2026-12-14T11:00:00Z'
+                roles: [CUSTOMER]
+        '400':
+          description: Body missing, malformed, or without `username` or `password`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Invalid request
+        '401':
+          description: Unknown username or wrong password (identical response, BR-4). No token is issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Invalid username or password
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: me
+      summary: Current user from the bearer token
+      description: |
+        Reads `sub` and `roles` from the verified token only. No Redis call and no id parameter.
+        Still works when Redis is down.
+        Expired, malformed, wrongly signed, or `alg` other than HS256 all give the same 401, with no cause (AC-11).
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Token valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserView'
+              example:
+                username: alice
+                roles: [CUSTOMER]
+        '401':
+          description: Missing, malformed, wrongly signed, expired, or unknown-algorithm token.
+          headers:
+            WWW-Authenticate:
+              description: Always `Bearer`.
+              schema:
+                type: string
+                const: Bearer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Unauthorized
+        '500':
+          $ref: '#/components/responses/ServerError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    RegisterRequest:
+      type: object
+      required: [username, password]
+      additionalProperties: true
+      description: Unknown fields such as `roles` are ignored.
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 32
+          pattern: '^[A-Za-z0-9._-]+$'
+          description: Letters, digits, `.`, `_`, `-`. Case-insensitive; stored lower-cased (BR-1).
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+          writeOnly: true
+          description: At least one letter and one digit; 72 bytes at most (BCrypt limit). Not trimmed (BR-2).
+    LoginRequest:
+      type: object
+      required: [username, password]
+      additionalProperties: true
+      properties:
+        username:
+          type: string
+          writeOnly: true
+        password:
+          type: string
+          format: password
+          writeOnly: true
+    UserView:
+      type: object
+      required: [username, roles]
+      properties:
+        username:
+          type: string
+          description: Lower-cased.
+        roles:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [CUSTOMER, ADMIN]
+    LoginResponse:
+      type: object
+      required: [token, expiresAt, roles]
+      properties:
+        token:
+          type: string
+          description: HS256 JWT. Send as `Authorization: Bearer <token>`. Never stored by the service.
+        expiresAt:
+          type: string
+          format: date-time
+          description: UTC. Equals the token `exp` (BR-6).
+        roles:
+          type: array
+          items:
+            type: string
+            enum: [CUSTOMER, ADMIN]
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Fixed human-readable message. Clients should branch on status, not on text.
+  responses:
+    RequestTooLarge:
+      description: Body over 1 KB. Returned by nginx and by the service.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Request too large
+    UnsupportedMediaType:
+      description: Content-Type is not `application/json`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Unsupported media type
+    TooManyRequests:
+      description: |
+        More than 5 requests per second per client IP (burst 10) on register or login.
+        Returned by nginx, not by the service. `/auth/me` is not limited.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Too many requests
+    ServiceUnavailable:
+      description: Redis failed or did not answer within 2 seconds. No partial write.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Service unavailable
+    ServerError:
+      description: Unexpected failure. No detail is returned.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Internal server error

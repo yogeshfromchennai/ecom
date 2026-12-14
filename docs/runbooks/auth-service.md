@@ -2,7 +2,7 @@
 
 <!-- Format: short. Keep this document under 1,500 words. -->
 
-For the repo owner on minikube, namespace `shopkube`. Commands are PowerShell, run from the repo root. Dated 2026-12-13.
+For the repo owner on minikube, namespace `shopkube`. Commands are PowerShell, run from the repo root. Updated 2026-12-14 for the built release (REQ-001). Settings: `auth-service/.env.example`.
 
 Never put a real value in git, chat, logs or a ticket.
 
@@ -80,20 +80,15 @@ kubectl -n shopkube describe secret redis-auth auth-secrets
 
 ## Local run (`.env.example`)
 
-Keep real values in your environment or in `auth-service/.env` (the app does not load it). Task T2 adds the `.gitignore` rule for `.env` and `.env.*`. First run `git check-ignore auth-service/.env`: if it prints nothing, do not put values there.
+The app does not read `auth-service/.env`. Export the variables in your session instead. `.gitignore` ignores `.env` and `.env.*` (not `.env.example`), so a local `.env` stays out of git. Settings and defaults: `auth-service/.env.example`.
 
-```
-JWT_SECRET=<generate-48-random-bytes>
-ADMIN_USERNAME=
-ADMIN_PASSWORD=
-REDIS_HOST=localhost
-REDIS_PASSWORD=
-REDIS_TIMEOUT_MS=2000
-JWT_TTL_SECONDS=3600
-BCRYPT_COST=10
+```powershell
+$b = New-Object byte[] 48; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+$env:JWT_SECRET = -join ($b | ForEach-Object { $_.ToString('x2') })
+$env:REDIS_HOST = 'localhost'
 ```
 
-`BCRYPT_COST` must be 10-12. An empty `REDIS_PASSWORD` is for a local Redis with no password.
+`BCRYPT_COST` must be 10-12. An empty `REDIS_PASSWORD` is for a local Redis with no password. Start Redis with `docker run -d -p 6379:6379 redis:7-alpine`, then run the service as in `auth-service/README.md`.
 
 ## Rollout
 
@@ -189,16 +184,21 @@ kubectl -n shopkube logs deploy/auth-service --since=15m | Select-String 'login'
 
 ### R4: startup refused
 
+Key and TTL refusals write `startup_refused`. BCrypt cost and admin errors do not: read the exception message in the log.
+
 | Log message | Fix |
 | --- | --- |
 | `JWT_SECRET must be set and at least 32 bytes` | Recreate `auth-secrets` |
 | `JWT_SECRET must not be a placeholder value` | Recreate `auth-secrets` with a random value |
-| Error about `BCRYPT_COST` | Set 10-12 in `k8s/shopkube.yaml`, then `kubectl apply -f k8s/shopkube.yaml` |
+| `JWT_TTL_SECONDS must be greater than zero` | Set a positive value in `k8s/shopkube.yaml` (default 3600), then `kubectl apply -f k8s/shopkube.yaml` |
+| `BCRYPT_COST must be between 10 and 12` | Set 10-12 in `k8s/shopkube.yaml`, then `kubectl apply -f k8s/shopkube.yaml` |
 | Error about the admin username or password | Recreate `auth-secrets` to the rules above |
 
 Then `kubectl -n shopkube rollout restart deploy/auth-service`.
 
-Not a refused start: WARN `admin_seed` `conflict` means a non-admin has the admin name. Delete that user (see rotation) and restart.
+Not a refused start:
+- WARN `admin_seed` `conflict` means a non-admin has the admin name. Delete that user (see rotation) and restart.
+- Registering the `ADMIN_USERNAME` gives 409 even before the admin is seeded (SEC-3). This is intended.
 
 ### R5: Redis memory
 

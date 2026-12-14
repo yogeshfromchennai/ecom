@@ -3,15 +3,16 @@
 <!-- Product-wide high-level design. The design-architect updates it when a work item changes the system;
 people own it. Keep it current: it is what every new design starts from. -->
 
+Current state after REQ-001 (2026-12-14). Data model: `docs/architecture/data-model.md`. Decisions: `docs/adr/`.
+
 ## System context
-<!-- Users and external systems around this product. -->
 ```mermaid
 flowchart LR
   U[Shopper / Admin browser] -->|HTTP NodePort 30080| F[frontend: nginx + Angular]
   F -->|/api/products| P[product-service]
   F -->|/api/cart| C[cart-service]
   F -->|/api/orders| O[order-service]
-  F -->|/api/auth  proposed in REQ-001| A[auth-service]
+  F -->|/api/auth| A[auth-service]
   C --> R[(Redis)]
   A --> R
   C --> P
@@ -22,37 +23,60 @@ flowchart LR
 ## Containers and components
 | Container | Responsibility | State | Replicas |
 | --- | --- | --- | --- |
-| frontend (nginx) | Serves Angular; API gateway rewriting `/api/<svc>` to `/<svc>` (`frontend/nginx.conf`) | none | 2 |
+| frontend (nginx) | Serves Angular; gateway rewriting `/api/<svc>` to `/<svc>` (`frontend/nginx.conf`); rate-limits `/api/auth/login` and `/register` | none | 2 |
 | product-service | Catalogue and stock | in memory | 1 |
-| cart-service | Carts, Redis hash `cart:<user>` | Redis | 2 |
+| cart-service | Carts, Redis hash `cart:<user>`; Redis password from Secret `redis-auth` | Redis | 2 |
 | order-service | Checkout, calls cart and product | in memory | 1 |
-| Redis | Cart store; user store `auth:user:<name>` with AOF + PVC + password (proposed in REQ-001) | volume (proposed in REQ-001) | 1 |
-| auth-service (proposed in REQ-001) | Register, login, JWT issuing, `/auth/me` | Redis | 1 |
+| Redis | Cart keys `cart:*` and user keys `auth:user:*`; AOF `everysec` on PVC `redis-data` (1 Gi); `requirepass` from Secret `redis-auth`; `maxmemory 64mb`, `noeviction` | PVC | 1 |
+| auth-service | Register, login, JWT issuing, `/auth/me`, admin seed | Redis | 1 |
+
+### auth-service components (`auth-service/src/main/java/com/shopkube/auth/`)
+| Component | Role |
+| --- | --- |
+| `web/AuthController` | `/auth/register`, `/auth/login`, `/auth/me` |
+| `user/UserService` | Username and password rules (BR-1, BR-2), BCrypt, login, admin seed |
+| `user/RedisUserStore` | `SET NX` create and `GET` read on `auth:user:<username>` |
+| `token/JwtConfig`, `token/TokenService` | HS256 encoder and decoder; startup key check (AC-13) |
+| `web/SecurityConfig`, `web/BodySizeLimitFilter`, `web/ApiExceptionHandler` | Stateless chain, 1 KB body cap, fixed error bodies |
+| `user/AdminSeeder` | Seeds the optional ADMIN user at startup |
+| `audit/AuthAudit` | JSON audit events and Micrometer counters |
 
 ## Technology stack
 | Layer | Technology | Version | Notes |
 | --- | --- | --- | --- |
-| Backend | Java, Spring Boot | 21, 3.3.5 | One Maven module per service; root aggregator `pom.xml` |
-| Security | Spring Security, BCrypt, Nimbus JOSE (HS256) | Boot BOM | proposed in REQ-001 (ADR-0001) |
-| Frontend | Angular served by nginx | see `frontend/package.json` | |
-| Data | Redis | 7-alpine | |
-| Runtime | Kubernetes (minikube), namespace `shopkube` | | `k8s/shopkube.yaml` |
+| Backend | Java, Spring Boot | 21, 3.3.13 | One Maven module per service; root aggregator `pom.xml`. Raised from 3.3.5 in REQ-001 (see Known gaps) |
+| Security | Spring Security (stateless), BCrypt, Nimbus JOSE (HS256) | Boot BOM | ADR-0001; BCrypt cost 10-12 |
+| Frontend | Angular 22 (standalone, signals), served by nginx | 22 | Upgraded from 18 in REQ-001 (T20) |
+| Data | Redis | 7-alpine | ADR-0002 |
+| Runtime | Kubernetes (minikube), namespace `shopkube` | | `k8s/shopkube.yaml`; NetworkPolicy `redis-allow-auth-cart` |
+| Tests | JUnit 5, Spring Boot Test, MockMvc, Testcontainers (Redis) | Boot BOM | `auth-service/src/test`; UAT and load scripts in `auth-service/uat`, `auth-service/loadtest` |
 | CI | GitHub Actions | | `.github/workflows/ci-cd.yml`; images to GHCR |
 
 ## Deployment
-- Local: `deploy.ps1` builds images inside minikube and applies `k8s/shopkube.yaml`.
-- CI: backend build, frontend build, minikube e2e checkout, GHCR publish on `main`.
+- Local: `deploy.ps1` checks that Secrets `redis-auth` and `auth-secrets` exist, builds five images inside minikube, applies `k8s/shopkube.yaml` and restarts every deployment. Secrets are created by the operator first (`docs/runbooks/auth-service.md`).
+- CI: backend `mvn verify` for the aggregator (cart, product, order, auth); frontend production build; minikube deploy with throwaway Secrets and an end-to-end checkout plus register, login, `/me` and 401 checks; GHCR publish on `main` for all five images.
+
+## Screens and routes
+- n/a: REQ-001 adds no screen and no Angular route. The frontend does not call `/api/auth` yet (login UI is a later item).
+- Gateway route: `/api/auth/` to `auth-service:8080` with a 1 KB body cap; `/api/auth/login` and `/api/auth/register` limited to 5 requests per second per client IP (burst 10, HTTP 429).
 
 ## Cross-cutting concepts
-- Authentication and authorization: none today; auth-service issues HS256 JWTs (`sub`, `roles`, 1 h) from Secret `auth-secrets` (proposed in REQ-001, ADR-0001); enforcement in other services is REQ-002.
-- Error handling: JSON `{"error": "<message>"}` (cart-service; adopted by auth-service).
-- Logging and observability: stdout logs; actuator liveness/readiness probes.
-- Configuration and secrets: `application.properties` with `${ENV:default}`; secrets only from Kubernetes Secrets (proposed in REQ-001).
-- Testing: JUnit / Spring Boot Test; no tests in existing modules yet.
+- Authentication and authorization: auth-service issues HS256 JWTs (`sub`, `roles`, 1 hour) with the key in Secret `auth-secrets` (ADR-0001). Only `/auth/me` requires a token. Other services do not verify tokens yet (REQ-002). Tokens cannot be revoked.
+- Error handling: every auth-service error is `{"error": "<message>"}` with fixed text (`docs/api/README.md`). cart-service uses the same shape.
+- Logging and audit: stdout JSON events `register`, `login`, `me_rejected`, `admin_seed`, `startup_refused`, `store_error`, with `usernameHash` (keyed HMAC) and `requestId`. Passwords, hashes, tokens and the key are never logged.
+- Metrics: Micrometer `auth.register{outcome}`, `auth.login{outcome}`, `auth.me.rejected`, `auth.store.errors`, timer `auth.bcrypt`. Actuator exposes `health` and `metrics` only, cluster-internal. No Prometheus in the cluster yet.
+- Configuration and secrets: `application.properties` with `${ENV:default}`; secrets only from Kubernetes Secrets. Settings: `README.md` (Configuration) and `auth-service/.env.example`.
+- Testing: auth-service has unit, MockMvc and Redis integration tests. cart-service has a Redis password config test. product-service and order-service have no tests yet.
+
+## Known gaps (accepted for REQ-001)
+- Spring Boot 3.3.x is out of open-source support; the CVE scan could not run without an NVD key. Gap accepted in `specs/REQ-001.md` (Decisions, 2026-12-13 15:56). Upgrade is a follow-up.
+- No rate limit inside auth-service (nginx only; spec Q6). Direct pod calls are limited only by BCrypt cost.
+- Plain HTTP inside the cluster; TLS is a follow-up for ingress.
+- Redis is one instance shared by cart and auth. It is not a system of record (no constraints beyond `SET NX`), and backups are manual.
 
 ## Architecture decisions
 <!-- Index of docs/adr/: number, title, status. -->
 | ADR | Title | Status |
 | --- | --- | --- |
-| 0001 | Issue HS256 JWTs from auth-service with a Secret-held shared key and Spring Security Nimbus | proposed |
-| 0002 | Store auth users in the shared Redis with AOF persistence, a PVC and password auth | proposed |
+| 0001 | Issue HS256 JWTs from auth-service with a Secret-held shared key and Spring Security Nimbus | accepted (2026-12-11) |
+| 0002 | Store auth users in the shared Redis with AOF persistence, a PVC and password auth | accepted (2026-12-11) |

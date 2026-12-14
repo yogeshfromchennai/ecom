@@ -1,5 +1,6 @@
 # Build stage: compile the Angular app (no local Node needed)
-FROM node:20-alpine AS build
+# Angular 22 needs Node ^22.22.3 || ^24.15.0 || >=26
+FROM node:22.22.3-alpine AS build
 WORKDIR /src
 COPY package.json ./
 RUN npm install --no-audit --no-fund
