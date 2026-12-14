@@ -14,7 +14,7 @@ Base: README Option A, ADR-0001/0002, data.md, api.md, operations.md. Package ro
 | `user/PasswordHasher` | BCrypt `hash`, `matches`, `matchesDummy`; timer `auth.bcrypt` | new |
 | `user/UserStore`, `user/RedisUserStore` | Port and Redis adapter (`auth:user:<u>`, JSON, `SET NX`); maps Redis errors to `StoreUnavailableException` | new |
 | `user/UserService` | `register`, `login`, `seedAdmin`; no HTTP types | new |
-| `user/AdminSeeder` | `ApplicationRunner` calling `seedAdmin` (AC-12, AC-14) | new |
+| `user/AdminSeeder` | `ApplicationRunner` calling `seedAdmin`, scheduled retry while Redis is down (AC-12, AC-14) | new |
 | `token/JwtConfig` | Builds HS256 key from `JWT_SECRET` (fails startup, AC-13), `JwtEncoder`, `JwtDecoder` with validators | new |
 | `token/TokenService` | `issue(User)` returns `IssuedToken` | new |
 | `web/AuthController` | Three endpoints, DTO records | new |
@@ -114,7 +114,7 @@ sequenceDiagram
 - BR-6: `iat = clock.instant()` truncated to seconds, `exp = iat + ttl`; `expiresAt` is that same `Instant`. Decoder skew 60 s via `JwtTimestampValidator` using the injected clock, plus a validator requiring `exp`, non-blank `sub`, non-empty `roles` limited to `CUSTOMER`/`ADMIN` (SEC-2). Both `JwtEncoder` (JWS header `HS256`) and `JwtDecoder` (`macAlgorithm(HS256)`) are pinned to HS256.
 - BR-7 / AC-13 / SEC-2: `JWT_SECRET` is used as its raw UTF-8 bytes; under 32 bytes, blank, a placeholder (`changeme`, case-insensitive, or a value of one repeated character) throws `IllegalStateException("JWT_SECRET must be set and at least 32 bytes")` (placeholders get a distinct `IllegalStateException("JWT_SECRET must not be a placeholder value")`; neither echoes the key) from `JwtConfig` after one `startup_refused` log. `BCRYPT_COST` outside 10-12 also refuses to start.
 - Concurrency (AC-18): only `setIfAbsent`; no read-then-write anywhere. `Boolean` null (pipeline) counts as failure and throws `StoreUnavailableException`.
-- Seed (AC-12, AC-14): both vars blank or one missing returns `NOT_CONFIGURED` plus one WARN. Present: validate BR-1/BR-2 (throw, startup fails), `createIfAbsent` with `ADMIN`; false returns `SKIPPED`, plus WARN `conflict` if the existing user lacks `ADMIN`. Never overwrites. Redis down returns `UNAVAILABLE` plus WARN, startup continues.
+- Seed (AC-12, AC-14): both vars blank or one missing returns `NOT_CONFIGURED` plus one WARN. Present: validate BR-1/BR-2 (throw, startup fails), `createIfAbsent` with `ADMIN`; false returns `SKIPPED`, plus WARN `conflict` if the existing user lacks `ADMIN`. Never overwrites. Redis down returns `UNAVAILABLE` plus WARN, startup continues and `AdminSeeder` retries every `ADMIN_SEED_RETRY_MS` (default 10 s) until another outcome, so no restart is needed (AC-12).
 - Strict JSON: Jackson customizer fails numeric/boolean to String coercion so `{"username":123}` is 400 (api.md "wrong field types").
 
 ## Error handling

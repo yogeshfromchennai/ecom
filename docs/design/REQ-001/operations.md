@@ -41,6 +41,7 @@ flowchart LR
 | `JWT_TTL_SECONDS` | 3600 (BR-6) | no | Deployment env |
 | `BCRYPT_COST` | 10 (range 10-12) | no | Deployment env |
 | `REDIS_TIMEOUT_MS` | 2000 | no | Deployment env |
+| `ADMIN_SEED_RETRY_MS` | 10000 | no | Deployment env |
 
 Create: `kubectl -n shopkube create secret generic auth-secrets --from-literal=JWT_SECRET=<random 48 bytes> --from-literal=ADMIN_USERNAME=<u> --from-literal=ADMIN_PASSWORD=<p>` and `... create secret generic redis-auth --from-literal=REDIS_PASSWORD=<random>`. Secrets are never in git, images or process args: Redis reads its password from a config file on an in-memory volume (`--include`), `redis-cli` uses `REDISCLI_AUTH`, and `kubectl describe` shows only Secret references.
 
