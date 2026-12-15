@@ -12,6 +12,7 @@ if ($hostState -notmatch 'Running') {
 $requiredSecrets = [ordered]@{
     "redis-auth"   = "REDIS_PASSWORD"
     "auth-secrets" = "JWT_SECRET"
+    "service-credentials" = "RESERVE_SERVICE_TOKEN"
 }
 $runbook = "docs/runbooks/auth-service.md"
 foreach ($name in $requiredSecrets.Keys) {
