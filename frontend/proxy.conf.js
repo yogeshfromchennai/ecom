@@ -4,15 +4,14 @@
 //
 // SEC-6 / OPS-11: X-Service-Token is for order-service only. Like nginx, the dev
 // proxy removes it from browser requests to /api/products so a client cannot
-// send it to product-service.
+// send it to product-service. Angular's dev server (Vite) calls
+// configure(proxy, options) on each entry; the `on` option is not read.
 module.exports = {
   '/api/products': {
     target: 'http://localhost:8081',
     pathRewrite: { '^/api': '' },
-    on: {
-      proxyReq: (proxyReq) => {
-        proxyReq.removeHeader('X-Service-Token');
-      },
+    configure: (proxy) => {
+      proxy.on('proxyReq', (proxyReq) => proxyReq.removeHeader('X-Service-Token'));
     },
   },
   '/api/cart': { target: 'http://localhost:8082', pathRewrite: { '^/api': '' } },
