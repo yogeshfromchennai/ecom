@@ -62,6 +62,21 @@ $jwtRef = 'name:\s*JWT_SECRET\s*\r?\n\s*valueFrom:\s*\{\s*secretKeyRef:\s*\{\s*n
 Check ($cart -match $jwtRef) 'REQ-004 cart-service JWT_SECRET via secretKeyRef'
 Check ($order -match $jwtRef) 'REQ-004 order-service JWT_SECRET via secretKeyRef'
 
+# REQ-002 OPS-3, OPS-4, SEC-8, SEC-10, AC-16: product-service verifies tokens too; the reserve credential
+# comes from Secret service-credentials and only order-service and product-service may hold it.
+$product = Get-Doc 'Deployment' 'product-service'
+$tokRef  = 'name:\s*RESERVE_SERVICE_TOKEN\s*\r?\n\s*valueFrom:\s*\{\s*secretKeyRef:\s*\{\s*name:\s*service-credentials,\s*key:\s*RESERVE_SERVICE_TOKEN\s*\}'
+Check ($product -match $jwtRef) 'OPS-3 product-service JWT_SECRET via secretKeyRef'
+Check ($product -match $tokRef) 'OPS-3 product-service RESERVE_SERVICE_TOKEN via secretKeyRef'
+Check ($order -match $tokRef) 'OPS-3 order-service RESERVE_SERVICE_TOKEN via secretKeyRef'
+$holders = @($docs | Where-Object { $_ -match 'kind:\s*Deployment' -and $_ -match 'service-credentials' } |
+    ForEach-Object { if ($_ -match 'name:\s*([\w-]+),\s*namespace') { $Matches[1] } else { '?' } } | Sort-Object)
+Check (($holders -join ',') -eq 'order-service,product-service') "OPS-4 service-credentials only in order-service and product-service (found: $($holders -join ','))"
+foreach ($svc in 'cart-service', 'order-service', 'product-service') {
+    $d = Get-Doc 'Deployment' $svc
+    Check ($d -match 'runAsNonRoot:\s*true' -and $d -match 'runAsUser:\s*10001') "SEC-10 $svc runs as non-root (10001)"
+}
+
 # REL-4: auth-service rolls out before the frontend
 $iAuth = $text.IndexOf('name: auth-service, namespace: shopkube')
 $iFront = $text.IndexOf('name: frontend, namespace: shopkube')
