@@ -1,51 +1,60 @@
 package com.shopkube.cart.security;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.util.Objects;
+import org.junit.jupiter.api.Test;
 
 /**
  * REQ-002 AC-16, SEC-4: the signing key check refuses a missing, placeholder or weak key and never echoes it.
  *
- * <p>Surefire POJO test (public {@code test*} methods), reflection only, so it compiles before the REQ-002 security
- * dependencies and before {@code SecretRules} exist. It fails now because {@code SecretRules} is missing.
- * When a JUnit dependency is added to this module (plan task T1), annotate these methods with {@code @Test}
- * (and call {@code SecretRules} directly), or they stop running.
+ * <p>Written as a Surefire POJO test before the module had JUnit; now that spring-boot-starter-test is a
+ * dependency (plan T1) the methods carry {@code @Test} and call {@code SecretRules} directly. Assertions unchanged.
  */
 public class SecretRulesTest {
 
     private static final String GOOD = "unit-test-signing-key-0123456789abcdefghijklmnop";
 
     // REQ-002 AC-16: a strong key is accepted
-    public void testAc16_acceptsStrongKey() throws Exception {
+    @Test
+    public void testAc16_acceptsStrongKey() {
         expect(null, problemWith("jwt.secret", GOOD));
     }
 
     // REQ-002 AC-16: unset (null or blank) key is refused
-    public void testAc16_refusesUnsetKey() throws Exception {
+    @Test
+    public void testAc16_refusesUnsetKey() {
         expectProblem("jwt.secret", null);
         expectProblem("jwt.secret", "");
         expectProblem("jwt.secret", "   ");
     }
 
     // REQ-002 AC-16: key shorter than 32 bytes is refused, message does not contain the key
-    public void testAc16_refusesShortKeyWithoutEchoingIt() throws Exception {
+    @Test
+    public void testAc16_refusesShortKeyWithoutEchoingIt() {
         expectProblem("jwt.secret", "short-but-not-obvious-key-1234");
     }
 
     // REQ-002 AC-16: 32 bytes counted in UTF-8 bytes, not characters (31 bytes is refused, 32 is accepted)
-    public void testAc16_lengthBoundaryIsThirtyTwoBytes() throws Exception {
+    @Test
+    public void testAc16_lengthBoundaryIsThirtyTwoBytes() {
         expectProblem("jwt.secret", "abcdefghij0123456789ABCDEFGHIJ1");
         expect(null, problemWith("jwt.secret", "abcdefghij0123456789ABCDEFGHIJ12"));
     }
 
     // REQ-002 AC-16: the placeholder and one repeated character are refused
-    public void testAc16_refusesPlaceholderAndRepeatedCharacter() throws Exception {
+    @Test
+    public void testAc16_refusesPlaceholderAndRepeatedCharacter() {
         expectProblem("jwt.secret", "changeme");
         expectProblem("jwt.secret", "a".repeat(48));
     }
 
-    private static void expectProblem(String setting, String value) throws Exception {
+    // REQ-002 AC-16: multi-byte characters count by bytes: 16 two-byte characters are exactly 32 bytes
+    @Test
+    public void testAc16_countsMultiByteCharactersAsBytes() {
+        expect(null, problemWith("jwt.secret", "éè".repeat(8)));
+        expectProblem("jwt.secret", "éè".repeat(7) + "é");
+    }
+
+    private static void expectProblem(String setting, String value) {
         String message = problemWith(setting, value);
         if (message == null || message.isBlank()) {
             throw new AssertionError("expected a problem for <" + value + "> but got none");
@@ -58,15 +67,8 @@ public class SecretRulesTest {
         }
     }
 
-    private static String problemWith(String setting, String value) throws Exception {
-        Class<?> type = Class.forName("com.shopkube.cart.security.SecretRules");
-        Method method = type.getDeclaredMethod("problemWith", String.class, String.class);
-        method.setAccessible(true);
-        try {
-            return (String) method.invoke(null, setting, value);
-        } catch (InvocationTargetException e) {
-            throw e.getCause() instanceof Exception cause ? cause : e;
-        }
+    private static String problemWith(String setting, String value) {
+        return SecretRules.problemWith(setting, value);
     }
 
     private static void expect(Object expected, Object actual) {
