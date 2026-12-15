@@ -92,6 +92,6 @@ Manual checks, minikube only: `auth-service/uat/uat.ps1` (auth UAT), `auth-servi
 - Auth on 8084 (`--server.port=8084`): needs Redis and `JWT_SECRET`. Steps in `auth-service/README.md`.
 - Then `npm install` and `npm start` in `frontend/`.
 
-Note: `npm start` proxies only `/api/products`, `/api/cart` and `/api/orders` (`frontend/proxy.conf.json`). `/api/auth` is not proxied yet, so call auth on port 8084 directly, or use the minikube gateway.
+Note: `npm start` proxies only `/api/products`, `/api/cart` and `/api/orders` (`frontend/proxy.conf.js`). `/api/auth` is not proxied yet, so call auth on port 8084 directly, or use the minikube gateway.
 
 Products and orders are held in memory (reset on restart). Carts and users persist in Redis.

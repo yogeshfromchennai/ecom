@@ -24,7 +24,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 /** REQ-002 OPS-7, OPS-10, REL-3, SEC-7: audit events, request id and route log, with nothing sensitive in them. */
 @SpringBootTest(classes = {ProductServiceApplication.class, ProductTestConfig.class},
-        properties = {"JWT_SECRET=" + TestKeys.SECRET})
+        properties = {"JWT_SECRET=" + TestKeys.SECRET, "RESERVE_SERVICE_TOKEN=" + TestKeys.SERVICE_TOKEN})
 @AutoConfigureMockMvc
 class AuditLogTest {
 

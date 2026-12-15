@@ -30,21 +30,21 @@ class ApiErrorsTest extends CartSpringTestBase {
     // api.md: wrong method
     @Test
     void wrongMethodIs405Json() throws Exception {
-        expectError(mvc.perform(patch("/cart/alice").header("Authorization", bearer("alice"))), 405,
+        expectError(mvc.perform(patch("/cart/me").header("Authorization", bearer("alice"))), 405,
                 "Method not allowed");
     }
 
     // api.md: wrong media type
     @Test
     void wrongContentTypeIs415Json() throws Exception {
-        expectError(mvc.perform(post("/cart/alice/items").header("Authorization", bearer("alice"))
+        expectError(mvc.perform(post("/cart/me/items").header("Authorization", bearer("alice"))
                 .contentType(MediaType.TEXT_PLAIN).content("x")), 415, "Unsupported media type");
     }
 
     // api.md: bad JSON, never quoting the input
     @Test
     void unreadableBodyIs400WithoutQuotingIt() throws Exception {
-        expectError(mvc.perform(post("/cart/alice/items").header("Authorization", bearer("alice"))
+        expectError(mvc.perform(post("/cart/me/items").header("Authorization", bearer("alice"))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"productId\":\"secret-looking-text\"}")), 400,
                 "Invalid request")
                 .andExpect(content().string(org.hamcrest.Matchers.not(
@@ -54,7 +54,7 @@ class ApiErrorsTest extends CartSpringTestBase {
     // api.md: path id that is not a number is a type mismatch, not an ErrorResponse
     @Test
     void nonNumericProductIdIs400() throws Exception {
-        expectError(mvc.perform(delete("/cart/alice/items/abc").header("Authorization", bearer("alice"))), 400,
+        expectError(mvc.perform(delete("/cart/me/items/abc").header("Authorization", bearer("alice"))), 400,
                 "Invalid request");
     }
 
@@ -62,7 +62,7 @@ class ApiErrorsTest extends CartSpringTestBase {
     @Test
     void unexpectedFailureIs500WithoutDetail() throws Exception {
         org.mockito.Mockito.when(hashOps.entries("cart:alice")).thenThrow(new IllegalStateException("redis-host-detail"));
-        expectError(mvc.perform(get("/cart/alice").header("Authorization", bearer("alice"))), 500,
+        expectError(mvc.perform(get("/cart/me").header("Authorization", bearer("alice"))), 500,
                 "Internal server error")
                 .andExpect(content().string(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.containsString("redis-host-detail"))));

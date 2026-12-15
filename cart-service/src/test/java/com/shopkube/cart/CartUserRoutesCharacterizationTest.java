@@ -18,19 +18,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.client.RestClient;
 
 /**
- * Characterization of the existing {user} cart routes on unchanged code (REQ-002 plan T1, lld "Test design").
- * Later tasks move these assertions to the /cart/me routes with the same bodies (AC-1, AC-2).
+ * The cart routes' bodies, first characterized on the {user} routes (REQ-002 T1), now on /cart/me with the same
+ * bodies (AC-1, AC-2, BR-5). The caller is the token subject "alice"; the Jwt is resolved from the security context.
  */
 class CartUserRoutesCharacterizationTest {
 
@@ -66,12 +71,20 @@ class CartUserRoutesCharacterizationTest {
 
         RestClient.Builder builder = RestClient.builder().baseUrl(PRODUCTS);
         products = MockRestServiceServer.bindTo(builder).ignoreExpectOrder(true).build();
-        mvc = MockMvcBuilders.standaloneSetup(new CartController(redis, builder.build())).build();
+        Jwt jwt = Jwt.withTokenValue("t").header("alg", "HS256").subject("alice").build();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
+        mvc = MockMvcBuilders.standaloneSetup(new CartController(redis, builder.build()))
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
+    }
+
+    @AfterEach
+    void clearContext() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test
     void getEmptyCartReturnsUserEmptyItemsAndZeroTotal() throws Exception {
-        mvc.perform(get("/cart/alice"))
+        mvc.perform(get("/cart/me"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.user").value("alice"))
                 .andExpect(jsonPath("$.items.length()").value(0))
@@ -85,7 +98,7 @@ class CartUserRoutesCharacterizationTest {
         products.expect(requestTo(PRODUCTS + "/products/1")).andRespond(withSuccess(P1, MediaType.APPLICATION_JSON));
         products.expect(requestTo(PRODUCTS + "/products/2")).andRespond(withSuccess(P2, MediaType.APPLICATION_JSON));
 
-        mvc.perform(get("/cart/alice"))
+        mvc.perform(get("/cart/me"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.user").value("alice"))
                 .andExpect(jsonPath("$.items[0].productId").value(1))
@@ -105,7 +118,7 @@ class CartUserRoutesCharacterizationTest {
         products.expect(requestTo(PRODUCTS + "/products/1")).andRespond(withSuccess(P1, MediaType.APPLICATION_JSON));
         products.expect(requestTo(PRODUCTS + "/products/1")).andRespond(withSuccess(P1, MediaType.APPLICATION_JSON));
 
-        mvc.perform(post("/cart/alice/items").contentType(MediaType.APPLICATION_JSON).content("{\"productId\":1}"))
+        mvc.perform(post("/cart/me/items").contentType(MediaType.APPLICATION_JSON).content("{\"productId\":1}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.user").value("alice"))
                 .andExpect(jsonPath("$.items[0].productId").value(1))
@@ -119,7 +132,7 @@ class CartUserRoutesCharacterizationTest {
         products.expect(requestTo(PRODUCTS + "/products/2")).andRespond(withSuccess(P2, MediaType.APPLICATION_JSON));
         products.expect(requestTo(PRODUCTS + "/products/2")).andRespond(withSuccess(P2, MediaType.APPLICATION_JSON));
 
-        mvc.perform(post("/cart/alice/items").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/cart/me/items").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"productId\":2,\"qty\":2}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].qty").value(2))
@@ -131,7 +144,7 @@ class CartUserRoutesCharacterizationTest {
     void postUnknownProductReturns404WithErrorAndLeavesCartUntouched() throws Exception {
         products.expect(requestTo(PRODUCTS + "/products/99")).andRespond(withResourceNotFound());
 
-        mvc.perform(post("/cart/alice/items").contentType(MediaType.APPLICATION_JSON).content("{\"productId\":99}"))
+        mvc.perform(post("/cart/me/items").contentType(MediaType.APPLICATION_JSON).content("{\"productId\":99}"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error").value("unknown product"));
         verify(hashOps, never()).increment(any(), any(), eq(1L));
@@ -144,7 +157,7 @@ class CartUserRoutesCharacterizationTest {
         hash.put("2", "2");
         products.expect(requestTo(PRODUCTS + "/products/2")).andRespond(withSuccess(P2, MediaType.APPLICATION_JSON));
 
-        mvc.perform(delete("/cart/alice/items/1"))
+        mvc.perform(delete("/cart/me/items/1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.user").value("alice"))
                 .andExpect(jsonPath("$.items.length()").value(1))
@@ -155,7 +168,7 @@ class CartUserRoutesCharacterizationTest {
 
     @Test
     void deleteCartClearsKeyAndReturnsClearedTrue() throws Exception {
-        mvc.perform(delete("/cart/alice"))
+        mvc.perform(delete("/cart/me"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.cleared").value(true));
         verify(redis).delete("cart:alice");

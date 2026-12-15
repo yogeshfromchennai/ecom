@@ -25,6 +25,7 @@ public class SecurityErrors implements AuthenticationEntryPoint, AccessDeniedHan
 
     static final String NO_CREDENTIALS = "no_credentials";
     static final String BAD_TOKEN = "bad_token";
+    static final String BAD_SERVICE_TOKEN = "bad_service_token";
 
     private final AuditLog audit;
 
@@ -36,7 +37,13 @@ public class SecurityErrors implements AuthenticationEntryPoint, AccessDeniedHan
     @Override
     public void commence(HttpServletRequest request, HttpServletResponse response, AuthenticationException e)
             throws IOException {
-        audit.authRejected(e instanceof OAuth2AuthenticationException ? BAD_TOKEN : NO_CREDENTIALS);
+        String reason = NO_CREDENTIALS;
+        if (e instanceof OAuth2AuthenticationException) {
+            reason = BAD_TOKEN;
+        } else if (request.getAttribute(ServiceTokenFilter.BAD_TOKEN_ATTRIBUTE) != null) {
+            reason = BAD_SERVICE_TOKEN;
+        }
+        audit.authRejected(reason);
         response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
         ApiExceptionHandler.write(response, HttpStatus.UNAUTHORIZED, ApiExceptionHandler.UNAUTHORIZED);
     }

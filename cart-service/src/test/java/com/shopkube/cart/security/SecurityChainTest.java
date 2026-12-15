@@ -38,10 +38,11 @@ class SecurityChainTest extends CartSpringTestBase {
         return TokenCases.all(MutableClock.START).stream();
     }
 
-    /** Every cart route as it exists today (T5 replaces the {user} routes), plus routes that do not exist. */
+    /** Every cart route, the removed {user} routes (AC-3: old or new), plus routes that do not exist. */
     static Stream<String> everyRoute() {
-        return Stream.of("GET /cart/alice", "POST /cart/alice/items", "DELETE /cart/alice/items/1",
-                "DELETE /cart/alice", "GET /cart/me", "GET /orders/alice", "GET /nothing/here");
+        return Stream.of("GET /cart/me", "POST /cart/me/items", "DELETE /cart/me/items/1", "DELETE /cart/me",
+                "GET /cart/alice", "POST /cart/alice/items", "DELETE /cart/alice/items/1", "DELETE /cart/alice",
+                "GET /orders/alice", "GET /nothing/here");
     }
 
     private static MockHttpServletRequestBuilder build(String route) {
@@ -56,7 +57,7 @@ class SecurityChainTest extends CartSpringTestBase {
     @ParameterizedTest(name = "{0}")
     @MethodSource("tokenCases")
     void tokenTable(TokenCase c) throws Exception {
-        ResultActions result = mvc.perform(get("/cart/alice").header("Authorization", "Bearer " + c.token()));
+        ResultActions result = mvc.perform(get("/cart/me").header("Authorization", "Bearer " + c.token()));
         if (c.accepted()) {
             result.andExpect(status().isOk());
         } else {
@@ -85,9 +86,9 @@ class SecurityChainTest extends CartSpringTestBase {
     @Test
     void tokenInQueryOrOtherSchemeIsNotAccepted() throws Exception {
         String token = bearer("alice").substring("Bearer ".length());
-        expectUnauthorized(mvc.perform(get("/cart/alice").param("access_token", token)));
-        expectUnauthorized(mvc.perform(get("/cart/alice").header("Authorization", "Basic " + token)));
-        expectUnauthorized(mvc.perform(get("/cart/alice").header("Authorization", token)));
+        expectUnauthorized(mvc.perform(get("/cart/me").param("access_token", token)));
+        expectUnauthorized(mvc.perform(get("/cart/me").header("Authorization", "Basic " + token)));
+        expectUnauthorized(mvc.perform(get("/cart/me").header("Authorization", token)));
         verifyNoInteractions(redis);
     }
 
@@ -95,11 +96,11 @@ class SecurityChainTest extends CartSpringTestBase {
     @Test
     void expiryFollowsTheClockWithSixtySecondSkew() throws Exception {
         String token = bearer("alice");
-        mvc.perform(get("/cart/alice").header("Authorization", token)).andExpect(status().isOk());
+        mvc.perform(get("/cart/me").header("Authorization", token)).andExpect(status().isOk());
         clock.advance(Duration.ofSeconds(3600 + 59));
-        mvc.perform(get("/cart/alice").header("Authorization", token)).andExpect(status().isOk());
+        mvc.perform(get("/cart/me").header("Authorization", token)).andExpect(status().isOk());
         clock.advance(Duration.ofSeconds(2));
-        expectUnauthorized(mvc.perform(get("/cart/alice").header("Authorization", token)));
+        expectUnauthorized(mvc.perform(get("/cart/me").header("Authorization", token)));
     }
 
     // REQ-002 AC-15: probes answer without a token, and ignore a broken Authorization header
@@ -122,7 +123,7 @@ class SecurityChainTest extends CartSpringTestBase {
     @Test
     void chainIsStatelessAndHasNoDefaultUser() throws Exception {
         assertThat(context.getBeansOfType(UserDetailsService.class)).isEmpty();
-        mvc.perform(get("/cart/alice").header("Authorization", bearer("alice")))
+        mvc.perform(get("/cart/me").header("Authorization", bearer("alice")))
                 .andExpect(status().isOk())
                 .andExpect(header().doesNotExist("Set-Cookie"));
     }
