@@ -77,9 +77,12 @@ $holders = Get-Holders 'service-credentials'
 Check (($holders -join ',') -eq 'order-service,product-service') "OPS-4 service-credentials only in order-service and product-service (found: $($holders -join ','))"
 $jwtHolders = Get-Holders 'JWT_SECRET'
 Check (($jwtHolders -join ',') -eq 'auth-service,cart-service,order-service,product-service') "SEC-8 JWT_SECRET only in auth, cart, order and product (found: $($jwtHolders -join ','))"
+# Secret-name check: catches envFrom secretRef and secret volumes, which the env-name check above would miss
+$authHolders = Get-Holders 'auth-secrets'
+Check (($authHolders -join ',') -eq 'auth-service,cart-service,order-service,product-service') "SEC-8 Secret auth-secrets only in auth, cart, order and product (found: $($authHolders -join ','))"
 foreach ($svc in 'cart-service', 'order-service', 'product-service') {
     $d = Get-Doc 'Deployment' $svc
-    Check ($d -match 'runAsNonRoot:\s*true' -and $d -match 'runAsUser:\s*10001') "SEC-10 $svc runs as non-root (10001)"
+    Check ($d -match 'runAsNonRoot:\s*true' -and $d -match 'runAsUser:\s*10001' -and $d -notmatch 'runAsUser:\s*0\b') "SEC-10 $svc runs as non-root (10001)"
 }
 
 # REL-4: auth-service rolls out before the frontend
