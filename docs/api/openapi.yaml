@@ -43,7 +43,7 @@ paths:
               password: Passw0rdX
       responses:
         '201':
-          description: Account created. `Cache-Control: no-store`.
+          description: "Account created. `Cache-Control: no-store`."
           content:
             application/json:
               schema:
@@ -107,7 +107,7 @@ paths:
               password: Passw0rdX
       responses:
         '200':
-          description: Authenticated. `Cache-Control: no-store`.
+          description: "Authenticated. `Cache-Control: no-store`."
           content:
             application/json:
               schema:
@@ -589,7 +589,7 @@ components:
       properties:
         token:
           type: string
-          description: HS256 JWT. Send as `Authorization: Bearer <token>`. Never stored by the service.
+          description: "HS256 JWT. Send as `Authorization: Bearer <token>`. Never stored by the service."
         expiresAt:
           type: string
           format: date-time
