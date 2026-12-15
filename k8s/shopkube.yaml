@@ -82,11 +82,18 @@ spec:
   template:
     metadata: { labels: { app: product-service } }
     spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001 }
       containers:
         - name: app
           image: shopkube/product-service:1.0
           imagePullPolicy: IfNotPresent
           ports: [{ containerPort: 8080 }]
+          # Needs Secrets auth-secrets (JWT_SECRET) and service-credentials (RESERVE_SERVICE_TOKEN).
+          env:
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: auth-secrets, key: JWT_SECRET } }
+            - name: RESERVE_SERVICE_TOKEN
+              valueFrom: { secretKeyRef: { name: service-credentials, key: RESERVE_SERVICE_TOKEN } }
           readinessProbe: { httpGet: { path: /actuator/health/readiness, port: 8080 }, initialDelaySeconds: 15, periodSeconds: 5 }
           livenessProbe:  { httpGet: { path: /actuator/health/liveness, port: 8080 }, initialDelaySeconds: 60, periodSeconds: 10 }
           resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 512Mi } }
@@ -108,6 +115,7 @@ spec:
   template:
     metadata: { labels: { app: cart-service } }
     spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001 }
       containers:
         - name: app
           image: shopkube/cart-service:1.0
@@ -118,6 +126,8 @@ spec:
             - { name: PRODUCT_SERVICE_URL, value: "http://product-service:8080" }
             - name: REDIS_PASSWORD
               valueFrom: { secretKeyRef: { name: redis-auth, key: REDIS_PASSWORD } }
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: auth-secrets, key: JWT_SECRET } }
           readinessProbe: { httpGet: { path: /actuator/health/readiness, port: 8080 }, initialDelaySeconds: 15, periodSeconds: 5 }
           livenessProbe:  { httpGet: { path: /actuator/health/liveness, port: 8080 }, initialDelaySeconds: 60, periodSeconds: 10 }
           resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 512Mi } }
@@ -179,14 +189,20 @@ spec:
   template:
     metadata: { labels: { app: order-service } }
     spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001 }
       containers:
         - name: app
           image: shopkube/order-service:1.0
           imagePullPolicy: IfNotPresent
           ports: [{ containerPort: 8080 }]
+          # Needs Secrets auth-secrets (JWT_SECRET) and service-credentials (RESERVE_SERVICE_TOKEN).
           env:
             - { name: CART_SERVICE_URL, value: "http://cart-service:8080" }
             - { name: PRODUCT_SERVICE_URL, value: "http://product-service:8080" }
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: auth-secrets, key: JWT_SECRET } }
+            - name: RESERVE_SERVICE_TOKEN
+              valueFrom: { secretKeyRef: { name: service-credentials, key: RESERVE_SERVICE_TOKEN } }
           readinessProbe: { httpGet: { path: /actuator/health/readiness, port: 8080 }, initialDelaySeconds: 15, periodSeconds: 5 }
           livenessProbe:  { httpGet: { path: /actuator/health/liveness, port: 8080 }, initialDelaySeconds: 60, periodSeconds: 10 }
           resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 512Mi } }
