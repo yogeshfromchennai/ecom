@@ -384,6 +384,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
         '404':
           description: Unknown product. Empty body (unchanged).
   /products/{productId}/reserve:
@@ -422,6 +424,8 @@ paths:
                 price: 79.99
                 stock: 23
                 emoji: "\U0001F3A7"
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -448,6 +452,8 @@ paths:
                 $ref: '#/components/schemas/Error'
               example:
                 error: only 1 left of Wireless Headphones
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/ServerError'
 components:
@@ -601,6 +607,38 @@ components:
           type: string
           description: Fixed human-readable message. Clients should branch on status, not on text.
   responses:
+    Cart:
+      description: The caller's cart.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Cart'
+          example:
+            user: alice
+            items: []
+            total: 0
+    Unauthorized:
+      description: Missing, malformed, expired or otherwise invalid credential. No cause is given.
+      headers:
+        WWW-Authenticate:
+          description: Always `Bearer`.
+          schema:
+            type: string
+            const: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Unauthorized
+    InvalidRequest:
+      description: Malformed JSON, a field of the wrong type, or a path id that is not a number.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Invalid request
     RequestTooLarge:
       description: Body over 1 KB. Returned by nginx and by the service.
       content:
