@@ -13,7 +13,7 @@ import org.springframework.web.servlet.HandlerMapping;
 
 /**
  * Logs method, route pattern and status of each request (REL-3). It wraps the security chain, so 401 answers
- * are counted. The pattern ({@code /cart/{user}}) is logged, not the path, so no user or token is. Probes
+ * are counted. The pattern ({@code /cart/me/items}) is logged, not the path, so no user or token is. Probes
  * are skipped: they would flood the log.
  */
 @Component

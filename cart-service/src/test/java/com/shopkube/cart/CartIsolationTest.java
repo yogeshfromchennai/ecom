@@ -17,13 +17,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.shopkube.cart.support.CartSpringTestBase;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.mockito.Answers;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
+import org.springframework.web.client.RestClient;
 
 /**
  * Cross-user isolation through the real security chain (REQ-002 AC-5, AC-6, SEC-2): the owner is always the token
  * subject, whatever a query, body or path names. Redis is a mock, so each assertion is on the key it is given.
  */
 class CartIsolationTest extends CartSpringTestBase {
+
+    @MockBean(answer = Answers.RETURNS_DEEP_STUBS)
+    private RestClient productClient;
 
     // AC-5
     @Test
@@ -63,12 +69,19 @@ class CartIsolationTest extends CartSpringTestBase {
         verify(redis, never()).delete("cart:bob");
     }
 
-    // AC-5: the body may name bob (the product lookup may fail here); no write ever goes to bob's key
+    // AC-5: the body names bob, the product lookup succeeds; the write goes to alice's key only
     @Test
     void addWithBobNamedInBodyNeverWritesBobsKey() throws Exception {
+        when(productClient.get().uri(anyString(), any(Object[].class)).retrieve().body(CartController.Product.class))
+                .thenReturn(new CartController.Product(1L, "Widget", 2.5, 10, "x"));
+        when(hashOps.entries("cart:alice")).thenReturn(Map.of());
+
         mvc.perform(post("/cart/me/items").header("Authorization", bearer("alice"))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"productId\":1,\"user\":\"bob\"}"));
+                .content("{\"productId\":1,\"user\":\"bob\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user").value("alice"));
+        verify(hashOps).increment("cart:alice", "1", 1L);
         verify(hashOps, never()).increment(eq("cart:bob"), anyString(), anyLong());
     }
 
