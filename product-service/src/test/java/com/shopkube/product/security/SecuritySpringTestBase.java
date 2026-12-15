@@ -20,7 +20,7 @@ import org.springframework.test.web.servlet.ResultActions;
 
 /** Real security chain and decoder, test key and fixed clock; tokens are real, not post-processors. */
 @SpringBootTest(classes = {ProductServiceApplication.class, ProductTestConfig.class},
-        properties = {"JWT_SECRET=" + TestKeys.SECRET})
+        properties = {"JWT_SECRET=" + TestKeys.SECRET, "RESERVE_SERVICE_TOKEN=" + TestKeys.SERVICE_TOKEN})
 @AutoConfigureMockMvc
 abstract class SecuritySpringTestBase {
 

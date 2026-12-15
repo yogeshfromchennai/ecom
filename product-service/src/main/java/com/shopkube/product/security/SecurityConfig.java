@@ -12,6 +12,7 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -39,7 +40,8 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityErrors errors) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityErrors errors, ServiceTokenConfig service)
+            throws Exception {
         DefaultBearerTokenResolver header = new DefaultBearerTokenResolver();
         // On public routes a stale or broken Authorization header is ignored instead of failing the request.
         BearerTokenResolver protectedOnly = request -> PUBLIC.matches(request) ? null : header.resolve(request);
@@ -53,8 +55,10 @@ public class SecurityConfig {
                         // An error dispatch must keep its status rather than be denied.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(PUBLIC).permitAll()
+                        // Any method: only POST can get the authority (ServiceTokenFilter), so the rest are denied.
                         .requestMatchers(antMatcher("/products/*/reserve")).hasAuthority(SERVICE_RESERVE)
                         .anyRequest().authenticated())
+                .addFilterBefore(service.filter(), BearerTokenAuthenticationFilter.class)
                 .oauth2ResourceServer(o -> o
                         .bearerTokenResolver(protectedOnly)
                         .authenticationEntryPoint(errors)
