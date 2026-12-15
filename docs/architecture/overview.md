@@ -24,9 +24,9 @@ flowchart LR
 | Container | Responsibility | State | Replicas |
 | --- | --- | --- | --- |
 | frontend (nginx) | Serves Angular; gateway rewriting `/api/<svc>` to `/<svc>` (`frontend/nginx.conf`); rate-limits `/api/auth/login` and `/register` | none | 2 |
-| product-service | Catalogue and stock | in memory | 1 |
-| cart-service | Carts, Redis hash `cart:<user>`; Redis password from Secret `redis-auth` | Redis | 2 |
-| order-service | Checkout, calls cart and product | in memory | 1 |
+| product-service | Catalogue and stock. Public `GET`; reserve only with order-service's `X-Service-Token` (proposed in REQ-002, ADR-0003) | in memory | 1 |
+| cart-service | Carts, Redis hash `cart:<user>`; Redis password from Secret `redis-auth`. Verifies JWTs; `user` = token `sub`; `/cart/me` routes (proposed in REQ-002) | Redis | 2 |
+| order-service | Checkout, calls cart and product. Verifies JWTs; `/orders/me` routes; forwards `Authorization` to cart; 2 s timeouts (proposed in REQ-002) | in memory | 1 |
 | Redis | Cart keys `cart:*` and user keys `auth:user:*`; AOF `everysec` on PVC `redis-data` (1 Gi); `requirepass` from Secret `redis-auth`; `maxmemory 64mb`, `noeviction` | PVC | 1 |
 | auth-service | Register, login, JWT issuing, `/auth/me`, admin seed | Redis | 1 |
 
@@ -44,7 +44,7 @@ flowchart LR
 ## Technology stack
 | Layer | Technology | Version | Notes |
 | --- | --- | --- | --- |
-| Backend | Java, Spring Boot | 21, 3.3.13 | One Maven module per service; root aggregator `pom.xml`. Raised from 3.3.5 in REQ-001 (see Known gaps) |
+| Backend | Java, Spring Boot | 21, 3.3.13 | One Maven module per service; root aggregator `pom.xml`. auth-service raised from 3.3.5 in REQ-001 (see Known gaps); cart, order and product still on 3.3.5, raised to 3.3.13 (proposed in REQ-002, SEC-9) |
 | Security | Spring Security (stateless), BCrypt, Nimbus JOSE (HS256) | Boot BOM | ADR-0001; BCrypt cost 10-12 |
 | Frontend | Angular 22 (standalone, signals), served by nginx | 22 | Upgraded from 18 in REQ-001 (T20) |
 | Data | Redis | 7-alpine | ADR-0002 |
@@ -62,6 +62,7 @@ flowchart LR
 
 ## Cross-cutting concepts
 - Authentication and authorization: auth-service issues HS256 JWTs (`sub`, `roles`, 1 hour) with the key in Secret `auth-secrets` (ADR-0001). Only `/auth/me` requires a token. Other services do not verify tokens yet (REQ-002). Tokens cannot be revoked.
+- (proposed in REQ-002) cart, order and product services verify tokens locally with a per-module copy of the `JwtConfig` rules (ADR-0004); everything except public product reads and probes is denied by default. `JWT_SECRET` is mounted in all four services. Secret `service-credentials` (order and product only) holds the reserve credential (ADR-0003).
 - Error handling: every auth-service error is `{"error": "<message>"}` with fixed text (`docs/api/README.md`). cart-service uses the same shape.
 - Logging and audit: stdout JSON events `register`, `login`, `me_rejected`, `admin_seed`, `startup_refused`, `store_error`, with `usernameHash` (keyed HMAC) and `requestId`. Passwords, hashes, tokens and the key are never logged.
 - Metrics: Micrometer `auth.register{outcome}`, `auth.login{outcome}`, `auth.me.rejected`, `auth.store.errors`, timer `auth.bcrypt`. Actuator exposes `health` and `metrics` only, cluster-internal. No Prometheus in the cluster yet.
@@ -80,3 +81,5 @@ flowchart LR
 | --- | --- | --- |
 | 0001 | Issue HS256 JWTs from auth-service with a Secret-held shared key and Spring Security Nimbus | accepted (2026-12-11) |
 | 0002 | Store auth users in the shared Redis with AOF persistence, a PVC and password auth | accepted (2026-12-11) |
+| 0003 | Authenticate order-service to product-service reserve with a dedicated service credential | proposed (REQ-002) |
+| 0004 | Package user JWT verification as a per-module copy in each resource service | proposed (REQ-002) |
