@@ -55,9 +55,8 @@ public class SecurityConfig {
                         // An error dispatch must keep its status rather than be denied.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(PUBLIC).permitAll()
-                        // POST only: other methods on this path fall through to 401 or the 405 of api.md.
-                        .requestMatchers(antMatcher(HttpMethod.POST, "/products/*/reserve"))
-                                .hasAuthority(SERVICE_RESERVE)
+                        // Any method: only POST can get the authority (ServiceTokenFilter), so the rest are denied.
+                        .requestMatchers(antMatcher("/products/*/reserve")).hasAuthority(SERVICE_RESERVE)
                         .anyRequest().authenticated())
                 .addFilterBefore(service.filter(), BearerTokenAuthenticationFilter.class)
                 .oauth2ResourceServer(o -> o
