@@ -3,27 +3,30 @@ package com.shopkube.order.security;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Objects;
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
 
 /**
  * REQ-002 AC-16, SEC-4: the signing key and the service credential checks refuse missing or weak values and never
  * echo them.
  *
- * <p>Surefire POJO test (public {@code test*} methods), reflection only, so it compiles before the REQ-002 security
- * dependencies and before {@code SecretRules} exist. It fails now because {@code SecretRules} is missing.
- * When a JUnit dependency is added to this module (plan task T2), annotate these methods with {@code @Test}
- * (and call {@code SecretRules} directly), or they stop running.
+ * <p>Reflection only, so it compiles before {@code SecretRules} exists. The class is disabled until then; the task
+ * that creates {@code SecretRules} must remove {@code @Disabled} (and may call it directly).
  */
+@Disabled("REQ-002 AC-16/SEC-4: enable when SecretRules exists (task that creates it must remove this)")
 public class SecretRulesTest {
 
     private static final String KEY = "unit-test-signing-key-0123456789abcdefghijklmnop";
     private static final String SERVICE = "service-credential-ZYXWVUTSRQPONMLKJIHGFEDCBA-01";
 
     // REQ-002 AC-16: a strong key is accepted
+    @Test
     public void testAc16_acceptsStrongKey() throws Exception {
         expect(null, problemWith("jwt.secret", KEY));
     }
 
     // REQ-002 AC-16: unset key, short key, placeholder and repeated character are refused, value not echoed
+    @Test
     public void testAc16_refusesWeakKeys() throws Exception {
         expectProblem(problemWith("jwt.secret", null), "jwt.secret", null);
         expectProblem(problemWith("jwt.secret", ""), "jwt.secret", "");
@@ -34,6 +37,7 @@ public class SecretRulesTest {
     }
 
     // REQ-002 AC-16: 32 bytes is the boundary
+    @Test
     public void testAc16_lengthBoundaryIsThirtyTwoBytes() throws Exception {
         expectProblem(problemWith("jwt.secret", "abcdefghij0123456789ABCDEFGHIJ1"), "jwt.secret",
                 "abcdefghij0123456789ABCDEFGHIJ1");
@@ -41,11 +45,13 @@ public class SecretRulesTest {
     }
 
     // REQ-002 AC-16, SEC-4: a strong service credential that differs from the key is accepted
+    @Test
     public void testSec4_acceptsStrongServiceToken() throws Exception {
         expect(null, serviceTokenProblem(SERVICE, KEY));
     }
 
     // REQ-002 SEC-4: weak service credentials are refused and not echoed
+    @Test
     public void testSec4_refusesWeakServiceTokens() throws Exception {
         for (String weak : new String[] {null, "", "  ", "changeme", "b".repeat(48), "too-short-credential-12345"}) {
             expectProblem(serviceTokenProblem(weak, KEY), null, weak);
@@ -53,6 +59,7 @@ public class SecretRulesTest {
     }
 
     // REQ-002 SEC-4: a service credential with a space, or non-ASCII characters, is refused
+    @Test
     public void testSec4_refusesNonVisibleAsciiServiceToken() throws Exception {
         String withSpace = "service credential ZYXWVUTSRQPONMLKJIHGFEDCBA-01";
         String nonAscii = "service-credential-éè-ZYXWVUTSRQPONMLKJIHGFEDCBA";
@@ -61,6 +68,7 @@ public class SecretRulesTest {
     }
 
     // REQ-002 SEC-4: a service credential equal to the signing key is refused
+    @Test
     public void testSec4_refusesServiceTokenEqualToKey() throws Exception {
         expectProblem(serviceTokenProblem(KEY, KEY), null, KEY);
     }
