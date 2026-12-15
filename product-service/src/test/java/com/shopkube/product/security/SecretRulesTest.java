@@ -4,17 +4,15 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Objects;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
  * REQ-002 AC-16, SEC-4: the signing key and the service credential checks refuse missing or weak values and never
  * echo them.
  *
- * <p>JUnit test using reflection only, so it compiles before {@code SecretRules} exists. The class is
- * {@code @Disabled} until the task that creates {@code SecretRules} removes the annotation.
+ * <p>JUnit test using reflection only, so it compiled before {@code SecretRules} existed. Enabled by REQ-002/T6,
+ * which creates {@code SecretRules}.
  */
-@Disabled("REQ-002 AC-16/SEC-4: enable when SecretRules exists (task that creates it must remove this)")
 public class SecretRulesTest {
 
     private static final String KEY = "unit-test-signing-key-0123456789abcdefghijklmnop";
