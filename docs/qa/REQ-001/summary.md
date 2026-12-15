@@ -41,4 +41,4 @@ Test plan: all must ACs pass in automated tests; regression suite green; NFR tar
 
 ## Sign-off
 
-Not signed off yet.
+Signed off by yogeshfromchennai on 2026-12-14 06:29. Released with open non-blocking defects: D2.
