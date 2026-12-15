@@ -4,8 +4,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.shopkube.order.audit.AuditLog;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -32,7 +31,11 @@ public class ApiExceptionHandler {
     public static final String UNSUPPORTED_MEDIA_TYPE = "Unsupported media type";
     public static final String SERVER_ERROR = "Internal server error";
 
-    private static final Logger LOG = LoggerFactory.getLogger(ApiExceptionHandler.class);
+    private final AuditLog audit;
+
+    public ApiExceptionHandler(AuditLog audit) {
+        this.audit = audit;
+    }
 
     record ErrorBody(String error) {
     }
@@ -56,7 +59,7 @@ public class ApiExceptionHandler {
         if (e instanceof ErrorResponse response && !response.getStatusCode().is5xxServerError()) {
             return error(response.getStatusCode(), response.getHeaders(), messageFor(response.getStatusCode()));
         }
-        LOG.error("unhandled_error type={}", e.getClass().getName());
+        audit.unhandledError(e.getClass().getName());
         return error(HttpStatus.INTERNAL_SERVER_ERROR, HttpHeaders.EMPTY, SERVER_ERROR);
     }
 

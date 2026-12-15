@@ -28,6 +28,12 @@ public class RouteLogFilter extends OncePerRequestFilter {
         this.audit = audit;
     }
 
+    /** Probes are skipped: they would flood the log. */
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return request.getRequestURI().startsWith("/actuator/");
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {

@@ -1,12 +1,22 @@
 package com.shopkube.order;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.shopkube.order.audit.AuditLog;
+import com.shopkube.order.support.LogCapture;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -23,7 +33,7 @@ class ApiExceptionHandlerTest {
         // Port 1 refuses connections: a downstream failure is an unexpected error here.
         RestClient down = RestClient.builder().baseUrl("http://localhost:1").build();
         mvc = MockMvcBuilders.standaloneSetup(new OrderController(down, down))
-                .setControllerAdvice(new ApiExceptionHandler()).build();
+                .setControllerAdvice(new ApiExceptionHandler(new AuditLog(Clock.systemUTC()))).build();
     }
 
     private static void expectError(ResultActions r, int status, String message) throws Exception {
@@ -51,5 +61,34 @@ class ApiExceptionHandlerTest {
 
         expectError(r, 500, "Internal server error");
         r.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("localhost"))));
+    }
+
+    // REQ-002 OPS-10, R8, SEC-7: the 500 is one JSON audit event with the requestId and the exception type only
+    @Test
+    void unexpectedErrorIsLoggedAsJsonWithRequestId() throws Exception {
+        MDC.put(AuditLog.REQUEST_ID_KEY, "req-500-abc");
+        try (LogCapture logs = new LogCapture()) {
+            mvc.perform(post("/orders/alice/checkout"));
+
+            List<JsonNode> lines = new ArrayList<>();
+            for (ILoggingEvent e : logs.appEvents()) {
+                if (e.getFormattedMessage().startsWith("{")) {
+                    JsonNode line = new ObjectMapper().readTree(e.getFormattedMessage());
+                    if ("unhandled_error".equals(line.path("event").asText())) {
+                        lines.add(line);
+                    }
+                }
+            }
+            assertThat(lines).hasSize(1);
+            JsonNode line = lines.get(0);
+            assertThat(line.get("requestId").asText()).isEqualTo("req-500-abc");
+            assertThat(line.get("service").asText()).isEqualTo("order-service");
+            assertThat(line.get("outcome").asText()).isEqualTo("error");
+            assertThat(line.hasNonNull("type")).isTrue();
+            assertThat(line.hasNonNull("time")).isTrue();
+            assertThat(LogCapture.text(logs.appEvents())).doesNotContain("localhost");
+        } finally {
+            MDC.remove(AuditLog.REQUEST_ID_KEY);
+        }
     }
 }

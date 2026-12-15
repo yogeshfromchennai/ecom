@@ -9,8 +9,9 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * REQ-002 AC-4 and SEC-1: the token table of lld.md, the same in cart, order and product. {@code accepted} says
- * whether the verifier must let the token through; everything else is a 401.
+ * REQ-002 AC-4 and SEC-1: the token table of lld.md. Each service keeps its own copy of this table, and the
+ * copies must be kept in step by hand. {@code accepted} says whether the verifier must let the token through;
+ * everything else is a 401.
  */
 public final class TokenCases {
 

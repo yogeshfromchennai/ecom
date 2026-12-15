@@ -107,6 +107,16 @@ class AuditLogTest {
         }
     }
 
+    // REQ-002 REL-3: probes are not written to the route log
+    @Test
+    void probesAreNotRouteLogged() throws Exception {
+        try (LogCapture logs = new LogCapture()) {
+            mvc.perform(get("/actuator/health"));
+
+            assertThat(events(logs, "route")).isEmpty();
+        }
+    }
+
     // REQ-002 SEC-7: a refused request writes no token, header or key to any log
     @Test
     void refusedRequestLeaksNothing() throws Exception {

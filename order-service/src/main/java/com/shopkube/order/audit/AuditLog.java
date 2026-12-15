@@ -43,6 +43,14 @@ public class AuditLog {
         write(Level.WARN, line);
     }
 
+    /** An unexpected error became a 500; only the exception class name is written, never its message (SEC-7). */
+    public void unhandledError(String type) {
+        ObjectNode line = event("unhandled_error", "error");
+        line.put("type", type);
+        putRequestId(line);
+        write(Level.ERROR, line);
+    }
+
     /** The route log: method, matched route pattern (never the raw path) and status. */
     public void route(String method, String route, int status) {
         ObjectNode line = event("route", status >= 400 ? "error" : "ok");

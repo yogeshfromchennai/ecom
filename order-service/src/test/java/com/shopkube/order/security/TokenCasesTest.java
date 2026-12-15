@@ -32,11 +32,15 @@ class TokenCasesTest extends SecuritySpringTestBase {
         }
     }
 
-    // REQ-002 AC-4: a refused token never reaches checkout, so nothing downstream is called
+    // REQ-002 AC-4: a refused token is a 401 at checkout too; an accepted one gets past the security chain
     @ParameterizedTest(name = "{0}")
     @MethodSource("cases")
     void checkoutWithBadToken(TokenCases.Case c) throws Exception {
         if (c.accepted()) {
+            // Past the security chain: whatever checkout does downstream, it is not a 401.
+            int status = mvc.perform(post("/orders/alice/checkout").header("Authorization", "Bearer " + c.token()))
+                    .andReturn().getResponse().getStatus();
+            org.assertj.core.api.Assertions.assertThat(status).isNotEqualTo(401);
             return;
         }
         expectError(mvc.perform(post("/orders/alice/checkout").header("Authorization", "Bearer " + c.token())),
