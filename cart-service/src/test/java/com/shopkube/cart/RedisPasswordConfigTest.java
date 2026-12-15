@@ -2,6 +2,7 @@ package com.shopkube.cart;
 
 import java.util.Map;
 import java.util.Objects;
+import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
 import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -12,12 +13,12 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 /**
  * Characterization of cart-service Redis connection settings from application.properties (REQ-001 OPS-4, REL-6).
  *
- * <p>This is a Surefire POJO test (public {@code test*} methods), because cart-service has no test dependency.
- * If a JUnit dependency is added to this module, annotate these methods with {@code @Test}, or they stop running.
+ * <p>JUnit 5 runs these methods through {@code @Test} (REQ-002 T1 added spring-boot-starter-test).
  */
 public class RedisPasswordConfigTest {
 
     // REQ-001 OPS-4: existing behaviour, host defaults to localhost and port is 6379
+    @Test
     public void testDefaultsKeepHostAndPort() {
         withRedis(Map.of(), redis -> {
             expect("localhost", redis.getHostName());
@@ -26,17 +27,20 @@ public class RedisPasswordConfigTest {
     }
 
     // REQ-001 OPS-4: existing behaviour, host comes from REDIS_HOST
+    @Test
     public void testHostComesFromRedisHost() {
         withRedis(Map.of("REDIS_HOST", "redis"), redis -> expect("redis", redis.getHostName()));
     }
 
     // REQ-001 OPS-4: unset or empty REDIS_PASSWORD means no auth, as before
+    @Test
     public void testNoPasswordWhenRedisPasswordUnsetOrEmpty() {
         withRedis(Map.of(), redis -> expect("", Objects.toString(redis.getPassword(), "")));
         withRedis(Map.of("REDIS_PASSWORD", ""), redis -> expect("", Objects.toString(redis.getPassword(), "")));
     }
 
     // REQ-001 OPS-4, REL-6: REDIS_PASSWORD is used as the Redis password
+    @Test
     public void testPasswordComesFromRedisPassword() {
         withRedis(Map.of("REDIS_PASSWORD", "test-only-value"),
                 redis -> expect("test-only-value", redis.getPassword()));
