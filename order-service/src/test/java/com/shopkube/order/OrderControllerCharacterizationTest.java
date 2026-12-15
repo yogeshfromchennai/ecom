@@ -1,6 +1,7 @@
 package com.shopkube.order;
 
 import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.client.ExpectedCount.never;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -53,6 +54,7 @@ class OrderControllerCharacterizationTest {
                 .andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
     }
 
+    // AC-7
     @Test
     void checkoutReservesStockCreatesOrderAndClearsCart() throws Exception {
         stubCart("alice", CART_JSON);
@@ -76,6 +78,7 @@ class OrderControllerCharacterizationTest {
         productServer.verify();
     }
 
+    // AC-9
     @Test
     void checkoutOfEmptyCartIsBadRequestAndReservesNothing() throws Exception {
         stubCart("bob", "{\"user\":\"bob\",\"items\":[],\"total\":0.0}");
@@ -87,9 +90,12 @@ class OrderControllerCharacterizationTest {
         productServer.verify();
     }
 
+    // AC-10
     @Test
     void checkoutPassesThroughReservationClientErrorAndKeepsCart() throws Exception {
         stubCart("alice", CART_JSON);
+        // the cart must not be cleared: any DELETE of the cart fails the request and the test
+        cartServer.expect(never(), requestTo(CART + "/cart/alice")).andExpect(method(HttpMethod.DELETE));
         productServer.expect(requestTo(PRODUCTS + "/products/1/reserve"))
                 .andRespond(withStatus(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"error\":\"insufficient stock\"}"));
@@ -102,6 +108,7 @@ class OrderControllerCharacterizationTest {
         productServer.verify();
     }
 
+    // AC-8
     @Test
     void listReturnsOnlyThatUsersOrdersNewestFirst() throws Exception {
         for (int i = 0; i < 2; i++) {
