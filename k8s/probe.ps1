@@ -1,6 +1,6 @@
 # REQ-002 REL-1: read-only smoke and day probe (GET requests only; changes no state).
-# Checks AC-3/AC-14 (no or bad token -> 401), AC-6 (old routes gone), AC-11/AC-15 (public reads, health),
-# and, when PROBE_TOKEN is set, AC-1/AC-8 (own cart and orders) with cart latency (release-plan: p95 < 300 ms).
+# Checks AC-3/AC-14 (no or bad token -> 401) and AC-11/AC-15 (public reads, health). When PROBE_TOKEN is set,
+# also AC-1/AC-8 (own cart and orders), AC-6 (old user-in-path routes return 404) and cart latency (p95 < 300 ms).
 # Login, add, checkout and the user-token reserve 403 (AC-7, AC-12) write data or need POST: run them by hand (runbook).
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File k8s/probe.ps1 [-BaseUrl http://<minikube-ip>:30080] [-Samples 20]
@@ -54,13 +54,13 @@ foreach ($p in '/api/cart/me', '/api/orders/me') {
     Expect $p @(401) "AC-14 bad token on $p" 'not.a.valid-token'
 }
 
-# AC-6: old user-in-path routes are gone (401 without token, never data)
-foreach ($p in '/api/cart/alice', '/api/orders/alice') {
-    Expect $p @(401, 404) "AC-6 old route $p serves no data"
-}
-
-# AC-1, AC-8: caller's own data, with cart latency
+# AC-1, AC-8, AC-6: caller's own data, with cart latency
 if ($token) {
+    # AC-6: old user-in-path routes are gone. Needs a valid token: without one every request is 401 and
+    # the check could not fail on a regression. With a token the old path must be 404, not data or 403.
+    foreach ($p in '/api/cart/probe-other-user', '/api/orders/probe-other-user') {
+        Expect $p @(404) "AC-6 old route $p is gone" $token
+    }
     Expect '/api/cart/me' @(200) 'AC-1 own cart with user token' $token
     Expect '/api/orders/me' @(200) 'AC-8 own orders with user token' $token
     $times = @()
