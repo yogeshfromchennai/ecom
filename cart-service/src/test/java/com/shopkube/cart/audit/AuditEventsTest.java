@@ -42,8 +42,8 @@ class AuditEventsTest extends CartSpringTestBase {
     // REQ-002 OPS-10: a safe client request id is kept, an unsafe one is replaced
     @Test
     void requestIdIsKeptWhenSafeAndReplacedWhenNot() throws Exception {
-        mvc.perform(get("/cart/alice").header("X-Request-Id", "abc-123-DEF"));
-        mvc.perform(get("/cart/alice").header("X-Request-Id", "bad id\"},{\"event\":\"forged"));
+        mvc.perform(get("/cart/me").header("X-Request-Id", "abc-123-DEF"));
+        mvc.perform(get("/cart/me").header("X-Request-Id", "bad id\"},{\"event\":\"forged"));
 
         List<String> lines = logs.audit("auth_rejected");
         assertThat(lines).hasSize(2);
@@ -54,12 +54,12 @@ class AuditEventsTest extends CartSpringTestBase {
     // REQ-002 REL-3: the route log names the pattern and status, never the path, user or token
     @Test
     void routeLogHasPatternAndStatusButNoUser() throws Exception {
-        mvc.perform(get("/cart/alice").header("Authorization", bearer("alice"))).andExpect(status().isOk());
-        mvc.perform(get("/cart/alice")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/cart/me").header("Authorization", bearer("alice"))).andExpect(status().isOk());
+        mvc.perform(get("/cart/me")).andExpect(status().isUnauthorized());
 
         List<String> lines = logs.audit("request");
         assertThat(lines).hasSize(2);
-        assertThat(lines.get(0)).contains("\"method\":\"GET\"", "\"route\":\"/cart/{user}\"", "\"status\":200");
+        assertThat(lines.get(0)).contains("\"method\":\"GET\"", "\"route\":\"/cart/me\"", "\"status\":200");
         assertThat(lines.get(1)).contains("\"route\":\"unmatched\"", "\"status\":401");
         assertThat(String.join("\n", lines)).doesNotContain("alice");
     }
