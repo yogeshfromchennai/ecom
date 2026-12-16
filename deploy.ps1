@@ -45,6 +45,7 @@ foreach ($svc in "product-service", "cart-service", "order-service", "auth-servi
 }
 
 kubectl apply -f k8s/shopkube.yaml
+if ($LASTEXITCODE) { throw "kubectl apply failed" }
 kubectl -n shopkube rollout restart deployment
 kubectl -n shopkube rollout status deployment --timeout=300s
 if ($LASTEXITCODE) { throw "rollout did not finish" }

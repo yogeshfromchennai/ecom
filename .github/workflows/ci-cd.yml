@@ -200,7 +200,7 @@ jobs:
           bearer "$other_token" | expect 200 '.items | map(.productId) == [2]' -H @- "$shop/cart/me"
 
           bearer "$token" | expect 201 ".status == \"CONFIRMED\" and .user == \"$user\"" -H @- -X POST "$shop/orders/me/checkout"
-          expect 200 '.stock == 23' "$shop/products/1"
+          bearer "$token" | expect 200 '.stock == 23' -H @- "$shop/products/1"
           bearer "$token" | expect 200 '.items | length == 0' -H @- "$shop/cart/me"
           bearer "$token" | expect 200 "length == 1 and .[0].user == \"$user\"" -H @- "$shop/orders/me"
           # the other shopper still has their cart and no orders (AC-5, AC-8)
@@ -236,7 +236,7 @@ jobs:
           printf 'X-Service-Token: %s' "$reserve_token" |
             expect 401 "$unauth" -H @- -H "$json" -d "$reserve" "$shop/products/1/reserve"
           expect 401 "$unauth" -H 'X-Service-Token: wrong' -H "$json" -d "$reserve" http://localhost:8082/products/1/reserve
-          expect 200 '.stock == 23' "$shop/products/1"
+          bearer "$token" | expect 200 '.stock == 23' -H @- "$shop/products/1"
       # OPS-6, SEC-7, SEC-8: the service logs must not hold a token, a password, the signing key, the service
       # credential or a user name. A hit names the service and the kind of value, never the value.
       - name: Scan service logs for tokens, credentials and user names
