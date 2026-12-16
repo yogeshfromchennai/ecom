@@ -278,8 +278,7 @@ class QaSecurityBlackBoxTest {
         assertThat(r.headers().firstValue("Server")).isEmpty();
     }
 
-    /** SEC-7: a path such as /cart/bob must not reach the log. Fails today (Spring PageNotFound WARN); see defect. */
-    @org.junit.jupiter.api.Disabled("QA defect: PageNotFound logs the raw old-route path; enable when fixed")
+    /** SEC-7: a path such as /cart/bob must not reach the log (D2: PageNotFound logger is OFF). */
     @Test
     void oldRoutePathIsNotLogged() throws Exception {
         send("GET", "/cart/bob-secret-name", null, "Authorization", bearer("alice"));
