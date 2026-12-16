@@ -1,8 +1,8 @@
-# Runbook: auth-service secrets, rollout and recovery (REQ-001, OPS-9)
+# Runbook: shop secrets, rollout and recovery (REQ-001 OPS-9, REQ-002 OPS-11)
 
-<!-- Format: short. Keep this document under 1,500 words. -->
+<!-- Format: short. Keep this document under 2,500 words. -->
 
-For the repo owner on minikube, namespace `shopkube`. Commands are PowerShell, run from the repo root. Updated 2026-12-14 for the built release (REQ-001). Settings: `auth-service/.env.example`.
+For the repo owner on minikube, namespace `shopkube`. Commands are PowerShell, run from the repo root. Updated 2026-12-16 for REQ-001 and REQ-002 (cart, order and product need tokens). Settings: `.env.example` in each of the four services.
 
 Never put a real value in git, chat, logs or a ticket.
 
@@ -11,7 +11,8 @@ Never put a real value in git, chat, logs or a ticket.
 | Secret | Key | Required | Read by | Rule |
 | --- | --- | --- | --- | --- |
 | `redis-auth` | `REDIS_PASSWORD` | yes | redis, auth-service, cart-service | Random hex or URL-safe base64. A `"` or `\` stops Redis from starting |
-| `auth-secrets` | `JWT_SECRET` | yes | auth-service | Random, at least 32 bytes, not a placeholder |
+| `auth-secrets` | `JWT_SECRET` | yes | auth-service, cart-service, order-service, product-service | Random, at least 32 bytes, not a placeholder. One value for all four |
+| `service-credentials` | `RESERVE_SERVICE_TOKEN` | yes | order-service, product-service only | Random, at least 32 bytes, visible ASCII (hex is fine), not a placeholder, different from `JWT_SECRET`. No other Deployment may read it (`k8s/check-manifest.ps1`) |
 | `auth-secrets` | `ADMIN_USERNAME` | no | auth-service | 3-32 characters: letters, digits, `.` `_` `-` |
 | `auth-secrets` | `ADMIN_PASSWORD` | no | auth-service | 8-72 characters and at most 72 UTF-8 bytes, with a letter and a digit |
 
@@ -72,30 +73,46 @@ Without an admin:
 New-ShopSecret auth-secrets @{ JWT_SECRET = New-RandomHex 48 }
 ```
 
+`service-credentials` (the new Secret for REQ-002):
+
+```powershell
+New-ShopSecret service-credentials @{ RESERVE_SERVICE_TOKEN = New-RandomHex 48 }
+```
+
 Check names and keys without printing values:
 
 ```powershell
-kubectl -n shopkube describe secret redis-auth auth-secrets
+kubectl -n shopkube describe secret redis-auth auth-secrets service-credentials
 ```
 
 ## Local run (`.env.example`)
 
-The app does not read `auth-service/.env`. Export the variables in your session instead. `.gitignore` ignores `.env` and `.env.*` (not `.env.example`), so a local `.env` stays out of git. Settings and defaults: `auth-service/.env.example`.
+The apps do not read `.env` files. Export the variables in your session instead. `.gitignore` ignores `.env` and `.env.*` (not `.env.example`), so a local `.env` stays out of git. Settings and defaults: `<service>/.env.example`.
 
 ```powershell
 $b = New-Object byte[] 48; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
-$env:JWT_SECRET = -join ($b | ForEach-Object { $_.ToString('x2') })
+$env:JWT_SECRET = -join ($b | ForEach-Object { $_.ToString('x2') })   # the same in all four services
+$b = New-Object byte[] 48; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+$env:RESERVE_SERVICE_TOKEN = -join ($b | ForEach-Object { $_.ToString('x2') })   # order and product only
 $env:REDIS_HOST = 'localhost'
 ```
 
-`BCRYPT_COST` must be 10-12. An empty `REDIS_PASSWORD` is for a local Redis with no password. Start Redis with `docker run -d -p 6379:6379 redis:7-alpine`, then run the service as in `auth-service/README.md`.
+Start each service from a session that has the variables it needs (README, "Run locally"). Cart, order and product refuse to start without `JWT_SECRET`; order and product also need `RESERVE_SERVICE_TOKEN`. Messages name the setting, never the value. `BCRYPT_COST` (auth) must be 10-12. An empty `REDIS_PASSWORD` is for a local Redis with no password. Start Redis with `docker run -d -p 6379:6379 redis:7-alpine`; auth-service steps: `auth-service/README.md`.
 
 ## Rollout
 
-1. Create both Secrets.
-2. Deploy: `powershell -ExecutionPolicy Bypass -File deploy.ps1`. It stops before building if a required Secret or key is missing (REL-1).
-3. Expect one short Redis outage. On the first rollout, existing carts are lost once.
-4. Smoke test. In a second window: `kubectl -n shopkube port-forward svc/frontend 8081:80`. Then:
+1. Create the three Secrets (`service-credentials` is the new one).
+2. Deploy: `powershell -ExecutionPolicy Bypass -File deploy.ps1`. It stops before building if a required Secret or key is missing (REL-1). Expect brief checkout failures; old open routes serve until the old pods stop.
+3. Once, after the pods are Ready, delete the old carts (SEC-11). They were saved under typed names, so a user who registers that name would see them. This is irreversible and is not part of `deploy.ps1`. It touches only `cart:*` keys, not `auth:user:*`:
+
+```powershell
+kubectl -n shopkube exec deploy/redis -- redis-cli eval "local k=redis.call('keys','cart:*') for _,v in ipairs(k) do redis.call('del',v) end return #k" 0
+```
+
+The result is the number of carts deleted. The Redis container already holds the password (`REDISCLI_AUTH`), so none is typed.
+
+4. Orders and stock are in memory: a restart of order-service loses orders and a restart of product-service resets stock.
+5. Smoke test. In a second window: `kubectl -n shopkube port-forward svc/frontend 8081:80`. First the auth check:
 
 ```powershell
 $api = 'http://localhost:8081/api/auth'
@@ -112,13 +129,40 @@ Pass: register and login succeed, `me` shows `roles` containing `CUSTOMER`, and 
 
 The smoke user stays in Redis. To delete it: `kubectl -n shopkube exec deploy/redis -- redis-cli del "auth:user:$user"`.
 
+Then the shop check, in the same session (it adds one item and one in-memory order; the token is never printed):
+
+```powershell
+$h = @{ Authorization = "Bearer $($login.token)" }
+$json = 'application/json'
+Invoke-RestMethod 'http://localhost:8081/api/cart/me/items' -Method Post -Headers $h -ContentType $json -Body '{"productId":1,"qty":1}'
+Invoke-RestMethod 'http://localhost:8081/api/orders/me/checkout' -Method Post -Headers $h   # status CONFIRMED
+Invoke-RestMethod 'http://localhost:8081/api/cart/me' -Headers $h                          # items empty
+function Get-Code($Uri, $Method = 'Get', $Headers = @{}, $Body = $null) {
+    try { (Invoke-WebRequest $Uri -Method $Method -Headers $Headers -ContentType $json -Body $Body -UseBasicParsing).StatusCode }
+    catch { [int]$_.Exception.Response.StatusCode }
+}
+Get-Code 'http://localhost:8081/api/cart/me'                                              # 401
+Get-Code 'http://localhost:8081/api/orders/me'                                            # 401
+Get-Code 'http://localhost:8081/api/products/1/reserve' 'Post' @{} '{"qty":1}'            # 401
+Get-Code 'http://localhost:8081/api/products/1/reserve' 'Post' $h '{"qty":1}'             # 403
+Get-Code 'http://localhost:8081/api/cart/bob'                                             # 401 or 404, never bob's data
+Get-Code 'http://localhost:8081/api/products'                                             # 200, no token
+```
+
+Pass: each line gives the status in its comment (AC-1, AC-3, AC-7, AC-11, AC-12). For a read-only repeat, use `k8s/probe.ps1` (`PROBE_TOKEN` from the environment). Then check the logs of cart, order and product for a token, key, `Authorization` value or raw username: the output must be empty.
+
+```powershell
+kubectl -n shopkube logs deploy/order-service --since=10m | Select-String -SimpleMatch -Pattern $login.token, $pw
+```
+
 ## Change or rotate a Secret
 
 Delete the Secret, create it again (above), then restart its readers. Running pods keep the old value until restarted.
 
 | Changed | Restart | Effect |
 | --- | --- | --- |
-| `JWT_SECRET` | `kubectl -n shopkube rollout restart deploy/auth-service` | All tokens become invalid; `usernameHash` in logs changes |
+| `JWT_SECRET` | `kubectl -n shopkube rollout restart deploy/auth-service deploy/cart-service deploy/order-service deploy/product-service` | All tokens become invalid; `usernameHash` in logs changes. A service left on the old value answers 401 |
+| `RESERVE_SERVICE_TOKEN` | `kubectl -n shopkube rollout restart deploy/order-service deploy/product-service` | Restart both together, or every checkout gives 502. Loses orders, resets stock |
 | `REDIS_PASSWORD` | `kubectl -n shopkube rollout restart deploy/redis deploy/auth-service deploy/cart-service` | Short outage; data stays |
 | `ADMIN_*` | `kubectl -n shopkube rollout restart deploy/auth-service` | An existing user is never overwritten, so a new `ADMIN_PASSWORD` has no effect until you delete the user (below) |
 
@@ -141,6 +185,12 @@ No alert manager: check by hand.
 | R3 | Many login failures | over 50% for 10 min |
 | R4 | `startup_refused` | any |
 | R5 | Redis memory high | `used_memory` over 80% of `maxmemory` 64mb (about 51M) |
+| R6 | Order and product hold different service credentials: every checkout 502 (`service_credential_rejected`) | any |
+| R7 | Checkout 401 (`token_rejected`), or `auth_rejected` `bad_token` for valid users | over 3 in 5 min |
+| R8 | Checkout 502 (`cart_unavailable`, `reservation_failed`) | over 3 in 5 min |
+| R9 | Cart not cleared after an order (`cart_clear_failed`) | any |
+| R10 | Many `auth_rejected`, or any `reserve_denied` | over 50 in 5 min; any |
+| R11 | `startup_refused` or cart, order, product not ready | any; over 2 min |
 
 ### R1: auth-service not ready
 
@@ -210,6 +260,36 @@ Act when `used_memory` is over 53687091 bytes (`51.20M`). At 64mb, writes fail (
 
 To raise the cap, edit `--maxmemory` in `k8s/shopkube.yaml` (keep the 128 Mi container limit well above it), then `kubectl apply -f k8s/shopkube.yaml`.
 
+### Cart, order and product (REQ-002)
+
+Logs are JSON with `event`, `outcome` and `requestId`; order forwards `requestId` to cart and product, so one id follows a checkout. Read them with `kubectl -n shopkube logs deploy/<name> --since=15m`. Logs never hold tokens, keys or raw usernames.
+
+**R6: credentials differ.** The riskiest case: probes stay green.
+
+```powershell
+kubectl -n shopkube rollout restart deploy/order-service deploy/product-service
+```
+
+This loses orders and resets stock. If checkout still fails, recreate `service-credentials` (rotation above) and restart both again.
+
+**R7: tokens rejected.** Usually `JWT_SECRET` differs between services, or the token expired (log in again). After changing `JWT_SECRET`, restart auth, cart, order and product (rotation table).
+
+**R8: downstream failure.** The cart is kept; the shopper can retry. Check by `requestId`:
+
+```powershell
+kubectl -n shopkube get pod -l 'app in (cart-service,product-service,redis)'
+kubectl -n shopkube logs deploy/cart-service --tail=100
+kubectl -n shopkube logs deploy/product-service --tail=100
+```
+
+A reserve that timed out may have taken stock without an order (K1): stock comes back only when product-service restarts.
+
+**R9: cart not cleared.** The order stands. Ask the shopper to clear the cart and not to check out again (a second checkout orders twice).
+
+**R10: rejections.** Find the source: an old client on removed routes, or a guessing script. A `reserve_denied` means a user token reached reserve: find who and why. If the service credential may have leaked, recreate `service-credentials` and do R6.
+
+**R11: refused or not ready.** `kubectl -n shopkube describe pod -l app=<name>` and the log. `CreateContainerConfigError` means a Secret or key is missing: create it, then `kubectl -n shopkube rollout restart deploy/<name>`. `startup_refused` names the setting (`JWT_SECRET` or `RESERVE_SERVICE_TOKEN`): fix the Secret to its rule above, then restart. Old pods keep serving while new ones cannot start, and until they stop the old open routes stay open: do not leave a half rollout.
+
 ## Backup
 
 There are no automatic backups. `minikube delete` destroys the data.
@@ -229,6 +309,7 @@ Pop-Location
 Trigger: smoke test fails for 15 min; over 5 `/api/auth` 5xx in 5 min for 10 min; a password, hash or token in logs; or cart or order tests fail.
 
 - **Auth only:** `kubectl -n shopkube scale deploy/auth-service --replicas=0`. Keep the Service: nginx cannot start if `auth-service` does not resolve.
+- **REQ-002 (token checks):** `git revert` the REQ-002 merge, and REQ-003 if it has merged, then run `deploy.ps1`. Carts deleted by the purge are not restored, and reserve is open again. Triggers: a forged or token-less call succeeds; a secret or token in logs; checkout 502 for 15 min after R6-R8; pods not Ready 15 min after fixing a Secret.
 - **Whole release:** `git revert` the merge and run `deploy.ps1`. Do not use `rollout undo`, because image tag `1.0` is rebuilt. Then delete what `apply` leaves behind: `kubectl -n shopkube delete deploy/auth-service svc/auth-service networkpolicy/redis-allow-auth-cart`.
 - Do not revert the cart-service Redis password while Redis still requires one.
 - Data: keep PVC `redis-data`. `auth:user:*` keys can stay.
