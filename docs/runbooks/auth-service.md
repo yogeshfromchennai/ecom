@@ -4,14 +4,14 @@
 
 For the repo owner on minikube, namespace `shopkube`. Commands are PowerShell, run from the repo root. Updated 2026-12-14 for the built release (REQ-001). Settings: `auth-service/.env.example`.
 
-Never put a real value in git, chat, logs or a ticket.
+Never put a real value in git, chat, logs or a ticket. Cart, order and product tokens (REQ-002): `docs/runbooks/cart-order-jwt.md`.
 
 ## Secrets
 
 | Secret | Key | Required | Read by | Rule |
 | --- | --- | --- | --- | --- |
 | `redis-auth` | `REDIS_PASSWORD` | yes | redis, auth-service, cart-service | Random hex or URL-safe base64. A `"` or `\` stops Redis from starting |
-| `auth-secrets` | `JWT_SECRET` | yes | auth-service | Random, at least 32 bytes, not a placeholder |
+| `auth-secrets` | `JWT_SECRET` | yes | auth, cart, order, product | Random, at least 32 bytes, not a placeholder |
 | `auth-secrets` | `ADMIN_USERNAME` | no | auth-service | 3-32 characters: letters, digits, `.` `_` `-` |
 | `auth-secrets` | `ADMIN_PASSWORD` | no | auth-service | 8-72 characters and at most 72 UTF-8 bytes, with a letter and a digit |
 
@@ -92,7 +92,7 @@ $env:REDIS_HOST = 'localhost'
 
 ## Rollout
 
-1. Create both Secrets.
+1. Create the Secrets: `redis-auth`, `auth-secrets`, and `service-credentials` since REQ-002 (`docs/runbooks/cart-order-jwt.md`, "Secrets").
 2. Deploy: `powershell -ExecutionPolicy Bypass -File deploy.ps1`. It stops before building if a required Secret or key is missing (REL-1).
 3. Expect one short Redis outage. On the first rollout, existing carts are lost once.
 4. Smoke test. In a second window: `kubectl -n shopkube port-forward svc/frontend 8081:80`. Then:

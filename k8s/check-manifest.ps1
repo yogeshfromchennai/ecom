@@ -62,6 +62,29 @@ $jwtRef = 'name:\s*JWT_SECRET\s*\r?\n\s*valueFrom:\s*\{\s*secretKeyRef:\s*\{\s*n
 Check ($cart -match $jwtRef) 'REQ-004 cart-service JWT_SECRET via secretKeyRef'
 Check ($order -match $jwtRef) 'REQ-004 order-service JWT_SECRET via secretKeyRef'
 
+# REQ-002 OPS-3, OPS-4, SEC-8, SEC-10 (AC-16 startup refusal is code, verified by the service tests): product-service verifies tokens too; the reserve credential
+# comes from Secret service-credentials and only order-service and product-service may hold it.
+$product = Get-Doc 'Deployment' 'product-service'
+$tokRef  = 'name:\s*RESERVE_SERVICE_TOKEN\s*\r?\n\s*valueFrom:\s*\{\s*secretKeyRef:\s*\{\s*name:\s*service-credentials,\s*key:\s*RESERVE_SERVICE_TOKEN\s*\}'
+Check ($product -match $jwtRef) 'OPS-3 product-service JWT_SECRET via secretKeyRef'
+Check ($product -match $tokRef) 'OPS-3 product-service RESERVE_SERVICE_TOKEN via secretKeyRef'
+Check ($order -match $tokRef) 'OPS-3 order-service RESERVE_SERVICE_TOKEN via secretKeyRef'
+function Get-Holders([string]$needle) {
+    @($docs | Where-Object { $_ -match '(?m)^kind:\s*(Deployment|StatefulSet|DaemonSet|Job|CronJob|Pod)\s*$' -and $_ -match $needle } |
+        ForEach-Object { if ($_ -match 'name:\s*([\w-]+),\s*namespace') { $Matches[1] } else { '?' } } | Sort-Object)
+}
+$holders = Get-Holders 'service-credentials'
+Check (($holders -join ',') -eq 'order-service,product-service') "OPS-4 service-credentials only in order-service and product-service (found: $($holders -join ','))"
+$jwtHolders = Get-Holders 'JWT_SECRET'
+Check (($jwtHolders -join ',') -eq 'auth-service,cart-service,order-service,product-service') "SEC-8 JWT_SECRET only in auth, cart, order and product (found: $($jwtHolders -join ','))"
+# Secret-name check: catches envFrom secretRef and secret volumes, which the env-name check above would miss
+$authHolders = Get-Holders 'auth-secrets'
+Check (($authHolders -join ',') -eq 'auth-service,cart-service,order-service,product-service') "SEC-8 Secret auth-secrets only in auth, cart, order and product (found: $($authHolders -join ','))"
+foreach ($svc in 'cart-service', 'order-service', 'product-service') {
+    $d = Get-Doc 'Deployment' $svc
+    Check ($d -match 'runAsNonRoot:\s*true' -and $d -match 'runAsUser:\s*10001' -and $d -notmatch 'runAsUser:\s*0\b') "SEC-10 $svc runs as non-root (10001)"
+}
+
 # REL-4: auth-service rolls out before the frontend
 $iAuth = $text.IndexOf('name: auth-service, namespace: shopkube')
 $iFront = $text.IndexOf('name: frontend, namespace: shopkube')

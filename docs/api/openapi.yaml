@@ -1,18 +1,24 @@
 openapi: 3.1.0
 info:
-  title: ShopKube auth-service
-  version: 1.0.0
-  summary: Register, log in and read the current user.
+  title: ShopKube APIs
+  version: 2.0.0
+  summary: Auth, cart, orders and products.
   description: |
-    Hand-written contract for auth-service as built in REQ-001 (auth-service does not generate OpenAPI).
-    Clients call nginx at `/api/auth/...`; nginx strips `/api` and the service serves `/auth/...`.
+    Hand-written contract (services do not generate OpenAPI). Auth part built in REQ-001; shop part in REQ-002.
+    Clients call nginx at `/api/...`; nginx strips `/api` and the service serves the rest.
     Every error body is `{"error": "<message>"}`: fixed text, never echoing input, no error codes.
+    Cart and order calls need `Authorization: Bearer <token>` from `/auth/login`; the user comes from the token only.
+    The old `/cart/{user}...` and `/orders/{user}...` routes are removed: with a token they give 404 `Not found`, without one 401 (AC-3, AC-6).
+    This is a breaking, unversioned change (REQ-002 api.md).
     Known differences from the design are listed in `docs/api/README.md`.
 servers:
   - url: /api
     description: Through the nginx gateway (frontend Service, NodePort 30080 on minikube)
 tags:
   - name: auth
+  - name: cart
+  - name: orders
+  - name: products
 paths:
   /auth/register:
     post:
@@ -37,7 +43,7 @@ paths:
               password: Passw0rdX
       responses:
         '201':
-          description: Account created. `Cache-Control: no-store`.
+          description: "Account created. `Cache-Control: no-store`."
           content:
             application/json:
               schema:
@@ -101,7 +107,7 @@ paths:
               password: Passw0rdX
       responses:
         '200':
-          description: Authenticated. `Cache-Control: no-store`.
+          description: "Authenticated. `Cache-Control: no-store`."
           content:
             application/json:
               schema:
@@ -173,13 +179,366 @@ paths:
                 error: Unauthorized
         '500':
           $ref: '#/components/responses/ServerError'
+  /cart/me:
+    get:
+      tags: [cart]
+      operationId: getCart
+      summary: Get the caller's cart
+      description: The cart owner is the token `sub`. No user id in the path (AC-1).
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/Cart'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    delete:
+      tags: [cart]
+      operationId: clearCart
+      summary: Empty the caller's cart
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Cleared.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cleared]
+                properties:
+                  cleared:
+                    type: boolean
+              example:
+                cleared: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /cart/me/items:
+    post:
+      tags: [cart]
+      operationId: addCartItem
+      summary: Add a product to the caller's cart
+      description: |
+        `qty` defaults to 1. Adding a product already in the cart increments its quantity.
+        Not idempotent: a repeat adds again.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddItemRequest'
+            example:
+              productId: 1
+              qty: 2
+      responses:
+        '200':
+          $ref: '#/components/responses/Cart'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: The product does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: unknown product
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /cart/me/items/{productId}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    delete:
+      tags: [cart]
+      operationId: removeCartItem
+      summary: Remove a product from the caller's cart
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/Cart'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /orders/me/checkout:
+    post:
+      tags: [orders]
+      operationId: checkout
+      summary: Turn the caller's cart into an order
+      description: |
+        Reserves stock per item, records the order, then clears the cart. No request body.
+        Not idempotent: concurrent checkouts each create an order. There is no client auto-retry.
+        A 502 may leave stock reserved. If clearing the cart fails after the order is recorded, the result is still 201.
+        On the first failure no order is created and the cart is kept.
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Order created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          description: The cart is empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: cart is empty
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: A product in the cart no longer exists.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: product not found
+        '409':
+          description: Not enough stock for an item.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: only 1 left of Wireless Headphones
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '502':
+          description: The cart service or the stock reservation failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                cart:
+                  value: { error: cart unavailable }
+                reservation:
+                  value: { error: reservation failed }
+  /orders/me:
+    get:
+      tags: [orders]
+      operationId: listOrders
+      summary: List the caller's orders, newest first
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Newest first. An empty array when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Order'
+              example: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /products:
+    get:
+      tags: [products]
+      operationId: listProducts
+      summary: List products
+      description: Public. An `Authorization` header is ignored.
+      security: []
+      responses:
+        '200':
+          description: All products.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Product'
+  /products/{productId}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    get:
+      tags: [products]
+      operationId: getProduct
+      summary: Get one product
+      description: Public. An `Authorization` header is ignored.
+      security: []
+      responses:
+        '200':
+          description: The product.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          description: Unknown product. Empty body (unchanged).
+  /products/{productId}/reserve:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    post:
+      tags: [products]
+      operationId: reserveStock
+      summary: Reserve stock (service to service)
+      description: |
+        Called by order-service only, with `X-Service-Token`. nginx forwards `/api/products/{id}/reserve` but removes `X-Service-Token` (SEC-6), so a browser gets 401 (no token) or 403 (user token).
+        If an `Authorization` header is present, `X-Service-Token` is ignored: an invalid JWT gives 401, a valid user JWT gives 403.
+        Without `Authorization`, a correct token is accepted and any other gives 401.
+      security:
+        - serviceToken: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                qty:
+                  type: integer
+            example:
+              qty: 2
+      responses:
+        '200':
+          description: Updated product.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+              example:
+                id: 1
+                name: Wireless Headphones
+                price: 79.99
+                stock: 23
+                emoji: "\U0001F3A7"
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: A user JWT was sent to a service-only route.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Forbidden
+        '404':
+          description: The product does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: product not found
+        '409':
+          description: Not enough stock.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: only 1 left of Wireless Headphones
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/ServerError'
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    serviceToken:
+      type: apiKey
+      in: header
+      name: X-Service-Token
+      description: Shared secret between order-service and product-service. Never sent by browsers.
+  parameters:
+    ProductId:
+      name: productId
+      in: path
+      required: true
+      schema:
+        type: integer
   schemas:
+    AddItemRequest:
+      type: object
+      required: [productId]
+      properties:
+        productId:
+          type: integer
+        qty:
+          type: integer
+          description: Defaults to 1.
+    Item:
+      type: object
+      required: [productId, name, emoji, price, qty, lineTotal]
+      properties:
+        productId:
+          type: integer
+        name:
+          type: string
+        emoji:
+          type: string
+        price:
+          type: number
+        qty:
+          type: integer
+        lineTotal:
+          type: number
+    Cart:
+      type: object
+      required: [user, items, total]
+      properties:
+        user:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Item'
+        total:
+          type: number
+    Order:
+      allOf:
+        - $ref: '#/components/schemas/Cart'
+        - type: object
+          required: [orderId, status, createdAt, servedBy]
+          properties:
+            orderId:
+              type: integer
+            status:
+              const: CONFIRMED
+            createdAt:
+              type: string
+            servedBy:
+              type: string
+    Product:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        price:
+          type: number
+        stock:
+          type: integer
+        emoji:
+          type: string
     RegisterRequest:
       type: object
       required: [username, password]
@@ -230,7 +589,7 @@ components:
       properties:
         token:
           type: string
-          description: HS256 JWT. Send as `Authorization: Bearer <token>`. Never stored by the service.
+          description: "HS256 JWT. Send as `Authorization: Bearer <token>`. Never stored by the service."
         expiresAt:
           type: string
           format: date-time
@@ -248,6 +607,38 @@ components:
           type: string
           description: Fixed human-readable message. Clients should branch on status, not on text.
   responses:
+    Cart:
+      description: The caller's cart.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Cart'
+          example:
+            user: alice
+            items: []
+            total: 0
+    Unauthorized:
+      description: Missing, malformed, expired or otherwise invalid credential. No cause is given.
+      headers:
+        WWW-Authenticate:
+          description: Always `Bearer`.
+          schema:
+            type: string
+            const: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Unauthorized
+    InvalidRequest:
+      description: Malformed JSON, a field of the wrong type, or a path id that is not a number.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Invalid request
     RequestTooLarge:
       description: Body over 1 KB. Returned by nginx and by the service.
       content:

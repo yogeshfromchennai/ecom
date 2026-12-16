@@ -9,6 +9,8 @@ import java.util.Map;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
@@ -21,7 +23,7 @@ public class CartController {
     public record Product(long id, String name, double price, int stock, String emoji) {}
     public record CartItem(long productId, String name, String emoji, double price, int qty, double lineTotal) {}
     public record Cart(String user, List<CartItem> items, double total) {}
-    public record AddItemRequest(long productId, Integer qty) {}
+    public record AddItemRequest(Long productId, Integer qty) {}
 
     private final StringRedisTemplate redis;
     private final RestClient products;
@@ -37,8 +39,13 @@ public class CartController {
         return products.get().uri("/products/{id}", id).retrieve().body(Product.class);
     }
 
-    @GetMapping("/{user}")
-    public Cart get(@PathVariable String user) {
+    /** The cart owner is always the token subject (BR-1); no path, query or body value can name another user. */
+    @GetMapping("/me")
+    public Cart get(@AuthenticationPrincipal Jwt jwt) {
+        return cartOf(jwt.getSubject());
+    }
+
+    private Cart cartOf(String user) {
         Map<Object, Object> entries = redis.opsForHash().entries(key(user));
         List<CartItem> items = new ArrayList<>();
         BigDecimal total = BigDecimal.ZERO;
@@ -53,8 +60,13 @@ public class CartController {
         return new Cart(user, items, total.doubleValue());
     }
 
-    @PostMapping("/{user}/items")
-    public ResponseEntity<?> add(@PathVariable String user, @RequestBody AddItemRequest req) {
+    @PostMapping("/me/items")
+    public ResponseEntity<?> add(@AuthenticationPrincipal Jwt jwt, @RequestBody AddItemRequest req) {
+        if (req == null || req.productId() == null) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(Map.of("error", ApiExceptionHandler.INVALID_REQUEST));
+        }
+        String user = jwt.getSubject();
         int qty = req.qty() == null ? 1 : req.qty();
         try {
             fetchProduct(req.productId());
@@ -62,18 +74,19 @@ public class CartController {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "unknown product"));
         }
         redis.opsForHash().increment(key(user), String.valueOf(req.productId()), qty);
-        return ResponseEntity.ok(get(user));
+        return ResponseEntity.ok(cartOf(user));
     }
 
-    @DeleteMapping("/{user}/items/{productId}")
-    public Cart remove(@PathVariable String user, @PathVariable long productId) {
+    @DeleteMapping("/me/items/{productId}")
+    public Cart remove(@AuthenticationPrincipal Jwt jwt, @PathVariable long productId) {
+        String user = jwt.getSubject();
         redis.opsForHash().delete(key(user), String.valueOf(productId));
-        return get(user);
+        return cartOf(user);
     }
 
-    @DeleteMapping("/{user}")
-    public Map<String, Boolean> clear(@PathVariable String user) {
-        redis.delete(key(user));
+    @DeleteMapping("/me")
+    public Map<String, Boolean> clear(@AuthenticationPrincipal Jwt jwt) {
+        redis.delete(key(jwt.getSubject()));
         return Map.of("cleared", true);
     }
 }

@@ -3,7 +3,7 @@
 <!-- Product-wide entity-relationship model. The design-data-api-designer updates it; fields and their sensitivity
 are in docs/product/data.md. -->
 
-Stores: Redis (`redis`, ns `shopkube`) holds cart data and auth users under separate key prefixes. Product and order data are not modelled here yet. Updated 2026-12-14 for REQ-001.
+Stores: Redis (`redis`, ns `shopkube`) holds cart data and auth users under separate key prefixes. Product and order data are not modelled here yet (orders and stock are in memory). Updated 2026-12-16 for REQ-002.
 
 ```mermaid
 erDiagram
@@ -23,7 +23,7 @@ erDiagram
 | Key pattern | Value | Written by | TTL | Notes |
 | --- | --- | --- | --- | --- |
 | `auth:user:<username>` | JSON string (`USER`) | `POST /auth/register` (CUSTOMER); admin seed at startup (ADMIN) | none | Created only with `SET NX`; never updated |
-| `cart:<user>` | Redis hash (cart items) | cart-service | none | Separate prefix; no key clash with `auth:user:*` |
+| `cart:<user>` | Redis hash (cart items) | cart-service | none | `<user>` is the token `sub`, the lower-case username (REQ-002). Keys from before REQ-002 were deleted at rollout (SEC-11). Separate prefix; no key clash with `auth:user:*` |
 
 Stored user example (about 200 bytes):
 
