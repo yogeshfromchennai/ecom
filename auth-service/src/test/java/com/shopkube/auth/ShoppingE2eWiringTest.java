@@ -30,7 +30,7 @@ class ShoppingE2eWiringTest {
         assertThat(script).containsPattern("bearer \"\\$token\" \\| expect 200 [^\\n]*\\$\\(item 1 2\\)");
         // checkout with the token, then stock 23 and an empty cart
         assertThat(script).containsPattern("bearer \"\\$token\" \\| expect 201 [^\\n]*-X POST \"\\$shop/orders/me/checkout\"");
-        assertThat(script).contains("expect 200 '.stock == 23' \"$shop/products/1\"");
+        assertThat(script).contains("bearer \"$token\" | expect 200 '.stock == 23' -H @- \"$shop/products/1\"");
         assertThat(script).contains("bearer \"$token\" | expect 200 '.items | length == 0' -H @- \"$shop/cart/me\"");
         // no token: 401 on cart and order calls
         assertThat(script).contains(
