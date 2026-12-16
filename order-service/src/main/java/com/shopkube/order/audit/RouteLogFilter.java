@@ -13,7 +13,7 @@ import org.springframework.web.servlet.HandlerMapping;
 
 /**
  * Logs method, route pattern and status of every request (REL-3). The pattern is the mapped one, such as
- * {@code /orders/{user}}, or {@code unmatched}: the raw path is never logged because it can carry a user name
+ * {@code /orders/me}, or {@code unmatched}: the raw path is never logged because it can carry a user name
  * (SEC-7). Runs right after {@link RequestIdFilter}, so refused requests are counted too.
  */
 @Component

@@ -17,10 +17,15 @@ import com.shopkube.order.support.LogCapture;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -36,8 +41,18 @@ class ApiExceptionHandlerTest {
         CartClient cart = mock(CartClient.class);
         when(cart.read(anyString())).thenThrow(new IllegalStateException("cannot reach localhost:1"));
         AuditLog audit = new AuditLog(Clock.systemUTC());
-        mvc = MockMvcBuilders.standaloneSetup(new OrderController(cart, mock(ReservationClient.class), audit))
+        CheckoutService checkout = new CheckoutService(cart, mock(ReservationClient.class), audit);
+        mvc = MockMvcBuilders.standaloneSetup(new OrderController(checkout))
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new ApiExceptionHandler(audit)).build();
+        // no security chain in a standalone setup: put the verified token where the chain would
+        Jwt jwt = Jwt.withTokenValue("t").header("alg", "HS256").subject("alice").build();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
     }
 
     private static void expectError(ResultActions r, int status, String message) throws Exception {
@@ -49,7 +64,7 @@ class ApiExceptionHandlerTest {
     // REQ-002 api.md: wrong method is 405
     @Test
     void methodNotAllowed() throws Exception {
-        expectError(mvc.perform(post("/orders/alice")), 405, "Method not allowed");
+        expectError(mvc.perform(post("/orders/me")), 405, "Method not allowed");
     }
 
     // REQ-002 api.md: an unmapped path is 404
@@ -61,7 +76,7 @@ class ApiExceptionHandlerTest {
     // REQ-002 SEC-7: an unexpected error is a 500 whose body names neither host nor exception
     @Test
     void unexpectedErrorIsGeneric() throws Exception {
-        ResultActions r = mvc.perform(post("/orders/alice/checkout").header("Authorization", "Bearer t"));
+        ResultActions r = mvc.perform(post("/orders/me/checkout").header("Authorization", "Bearer t"));
 
         expectError(r, 500, "Internal server error");
         r.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("localhost"))));
@@ -72,7 +87,7 @@ class ApiExceptionHandlerTest {
     void unexpectedErrorIsLoggedAsJsonWithRequestId() throws Exception {
         MDC.put(AuditLog.REQUEST_ID_KEY, "req-500-abc");
         try (LogCapture logs = new LogCapture()) {
-            mvc.perform(post("/orders/alice/checkout").header("Authorization", "Bearer t"));
+            mvc.perform(post("/orders/me/checkout").header("Authorization", "Bearer t"));
 
             List<JsonNode> lines = new ArrayList<>();
             for (ILoggingEvent e : logs.appEvents()) {
