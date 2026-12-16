@@ -150,7 +150,7 @@ kubectl -n shopkube describe pod -l app=auth-service
 kubectl -n shopkube logs deploy/auth-service --tail=100
 ```
 
-- `CreateContainerConfigError`: a Secret or required key is missing. Create it, then `kubectl -n shopkube rollout restart deploy/auth-service`. A missing `redis-auth` also stops redis and cart-service: restart all three.
+- `CreateContainerConfigError`: a Secret or required key is missing. Create it, then `kubectl -n shopkube rollout restart deploy/redis deploy/auth-service deploy/cart-service deploy/order-service deploy/product-service`. A missing `auth-secrets` stops auth, cart, order and product; a missing `service-credentials` stops order-service and product-service. A missing `redis-auth` stops redis, auth-service and cart-service. Restart every Deployment that reads the Secret you created.
 - `CrashLoopBackOff`: read the log. For a refused start, see R4.
 - `ImagePullBackOff`: the image is not in minikube. Run `deploy.ps1` again.
 
