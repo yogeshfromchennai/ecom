@@ -43,4 +43,4 @@ Release blockers open: none. Full log: [defects.md](defects.md).
 
 ## Sign-off
 
-Not signed off yet.
+Signed off by yogeshfromchennai on 2026-12-16 13:20. Released with open non-blocking defects: D1, D3, D4, D5.
