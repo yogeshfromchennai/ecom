@@ -20,7 +20,7 @@ Moved from 3.3.5 to 3.3.13 in cart, order and product. There is no jjwt dependen
 
 ## Resolved runtime versions
 
-Source: the `spring-boot-starter-parent` 3.3.13 dependency management, as seen in `mvnw -f <svc>/pom.xml dependency:list` on 2026-12-15. The raw output was not saved to a file, so treat these as unverified notes and re-run the command to confirm. They list versions only and report no vulnerabilities.
+Source: the `spring-boot-starter-parent` 3.3.13 dependency management, as seen in `mvnw -f <svc>/pom.xml dependency:list` on 2026-12-15. The raw output was not saved to a file, so treat these as unverified notes and re-run the command to confirm. The output contains no vulnerability data, so it says nothing about whether these versions are affected by CVEs.
 
 Identical in all three unless noted.
 
@@ -44,8 +44,10 @@ Identical in all three unless noted.
 
 ## Merge-time gap and decision needed
 
-- `docs/design/REQ-002/README.md:74` and `docs/design/REQ-002/security.md:70` require the CVE check before merge. The test-plan exit criteria allow merge only with no unaccepted high or critical CVE.
-- The check has not been done, so the merge condition is **not met**. The plan lists the gap as risk RK-3 (`docs/plan/REQ-002/release-plan.md:18`, "Gate accepts gap"). That is a risk-table entry, not a recorded decision.
+- `docs/design/REQ-002/README.md:74` and `docs/design/REQ-002/security.md:70` require the CVE check before merge. `docs/plan/REQ-002/test-plan.md:90` says: "no unaccepted high CVE or finding".
+- `docs/plan/REQ-002/release-plan.md:27` requires "CI green (REL-2, REL-4)". No CVE step exists in the three poms, `sdlc.config.yaml` or `.github/workflows/ci-cd.yml` (its only audit-related line is `npm install --no-audit`). So CI green cannot show a CVE check for the backend services, and this release gate is **unmet too**.
+- The check has not been done, so the merge condition is **not met**. Both gaps fall under the same pending decision below.
+- A keyless scan before merge looks feasible (`trivy fs` on each service folder, or Dependabot alerts on the repo), but I have not verified that trivy is installed here or that Dependabot is enabled, so this is an assumption. The plan lists the gap as risk RK-3 (`docs/plan/REQ-002/release-plan.md:18`, "Gate accepts gap"). That is a risk-table entry, not a recorded decision.
 - `specs/REQ-002.md` (Decisions) has no entry accepting this gap. **Acceptance is pending a human decision.** The repo owner must either (a) run a scan before merge, or (b) record in the spec Decisions that merging without a scan is accepted.
 
 ## Follow-up (RK-3 stays open)
