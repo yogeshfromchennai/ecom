@@ -3,6 +3,7 @@ package com.shopkube.order;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.client.ExpectedCount.never;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
@@ -12,6 +13,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.shopkube.order.audit.AuditLog;
+import com.shopkube.order.security.ServiceCredentialConfig;
+import com.shopkube.order.support.TestKeys;
+import java.time.Clock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -36,6 +41,8 @@ class OrderControllerCharacterizationTest {
               {"productId":2,"name":"Ink","emoji":"y","price":4.0,"qty":1,"lineTotal":4.0}],
              "total":9.0}""";
 
+    private static final String AUTH = "Bearer test-token";
+
     private MockRestServiceServer cartServer;
     private MockRestServiceServer productServer;
     private MockMvc mvc;
@@ -46,11 +53,16 @@ class OrderControllerCharacterizationTest {
         RestClient.Builder productBuilder = RestClient.builder().baseUrl(PRODUCTS);
         cartServer = MockRestServiceServer.bindTo(cartBuilder).build();
         productServer = MockRestServiceServer.bindTo(productBuilder).build();
-        mvc = MockMvcBuilders.standaloneSetup(new OrderController(cartBuilder.build(), productBuilder.build())).build();
+        ServiceCredentialConfig credential = new ServiceCredentialConfig(TestKeys.SERVICE_TOKEN, TestKeys.SECRET,
+                new AuditLog(Clock.systemUTC()));
+        mvc = MockMvcBuilders.standaloneSetup(new OrderController(new CartClient(cartBuilder.build()),
+                new ReservationClient(productBuilder.build(), credential))).build();
     }
 
+    // the cart is now read for the token's owner: GET /cart/me
     private void stubCart(String user, String json) {
-        cartServer.expect(requestTo(CART + "/cart/" + user)).andExpect(method(HttpMethod.GET))
+        cartServer.expect(requestTo(CART + "/cart/me")).andExpect(method(HttpMethod.GET))
+                .andExpect(header("Authorization", AUTH))
                 .andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
     }
 
@@ -62,10 +74,10 @@ class OrderControllerCharacterizationTest {
                 .andExpect(content().json("{\"qty\":2}")).andRespond(withSuccess());
         productServer.expect(requestTo(PRODUCTS + "/products/2/reserve")).andExpect(method(HttpMethod.POST))
                 .andExpect(content().json("{\"qty\":1}")).andRespond(withSuccess());
-        cartServer.expect(requestTo(CART + "/cart/alice")).andExpect(method(HttpMethod.DELETE))
-                .andRespond(withSuccess());
+        cartServer.expect(requestTo(CART + "/cart/me")).andExpect(method(HttpMethod.DELETE))
+                .andExpect(header("Authorization", AUTH)).andRespond(withSuccess());
 
-        mvc.perform(post("/orders/alice/checkout")).andExpect(status().isCreated())
+        mvc.perform(post("/orders/alice/checkout").header("Authorization", AUTH)).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.orderId").value(1001))
                 .andExpect(jsonPath("$.user").value("alice"))
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
@@ -83,7 +95,7 @@ class OrderControllerCharacterizationTest {
     void checkoutOfEmptyCartIsBadRequestAndReservesNothing() throws Exception {
         stubCart("bob", "{\"user\":\"bob\",\"items\":[],\"total\":0.0}");
 
-        mvc.perform(post("/orders/bob/checkout")).andExpect(status().isBadRequest())
+        mvc.perform(post("/orders/bob/checkout").header("Authorization", AUTH)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("cart is empty"));
 
         cartServer.verify();
@@ -95,12 +107,12 @@ class OrderControllerCharacterizationTest {
     void checkoutPassesThroughReservationClientErrorAndKeepsCart() throws Exception {
         stubCart("alice", CART_JSON);
         // the cart must not be cleared: any DELETE of the cart fails the request and the test
-        cartServer.expect(never(), requestTo(CART + "/cart/alice")).andExpect(method(HttpMethod.DELETE));
+        cartServer.expect(never(), requestTo(CART + "/cart/me")).andExpect(method(HttpMethod.DELETE));
         productServer.expect(requestTo(PRODUCTS + "/products/1/reserve"))
                 .andRespond(withStatus(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"error\":\"insufficient stock\"}"));
 
-        mvc.perform(post("/orders/alice/checkout")).andExpect(status().isConflict())
+        mvc.perform(post("/orders/alice/checkout").header("Authorization", AUTH)).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value("insufficient stock"));
 
         mvc.perform(get("/orders/alice")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
@@ -128,8 +140,8 @@ class OrderControllerCharacterizationTest {
         stubCart("alice", CART_JSON);
         productServer.expect(requestTo(PRODUCTS + "/products/1/reserve")).andRespond(withSuccess());
         productServer.expect(requestTo(PRODUCTS + "/products/2/reserve")).andRespond(withSuccess());
-        cartServer.expect(requestTo(CART + "/cart/alice")).andExpect(method(HttpMethod.DELETE))
+        cartServer.expect(requestTo(CART + "/cart/me")).andExpect(method(HttpMethod.DELETE))
                 .andRespond(withSuccess());
-        mvc.perform(post("/orders/alice/checkout")).andExpect(status().isCreated());
+        mvc.perform(post("/orders/alice/checkout").header("Authorization", AUTH)).andExpect(status().isCreated());
     }
 }

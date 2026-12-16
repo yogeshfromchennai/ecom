@@ -1,6 +1,9 @@
 package com.shopkube.order;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -21,7 +24,6 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.client.RestClient;
 
 /** REQ-002 api.md, SEC-7: framework and unexpected errors use the single error shape, with no detail. */
 class ApiExceptionHandlerTest {
@@ -30,9 +32,10 @@ class ApiExceptionHandlerTest {
 
     @BeforeEach
     void setUp() {
-        // Port 1 refuses connections: a downstream failure is an unexpected error here.
-        RestClient down = RestClient.builder().baseUrl("http://localhost:1").build();
-        mvc = MockMvcBuilders.standaloneSetup(new OrderController(down, down))
+        // An unexpected (non-CheckoutException) failure whose message names a host: it must never reach the caller.
+        CartClient cart = mock(CartClient.class);
+        when(cart.read(anyString())).thenThrow(new IllegalStateException("cannot reach localhost:1"));
+        mvc = MockMvcBuilders.standaloneSetup(new OrderController(cart, mock(ReservationClient.class)))
                 .setControllerAdvice(new ApiExceptionHandler(new AuditLog(Clock.systemUTC()))).build();
     }
 
@@ -57,7 +60,7 @@ class ApiExceptionHandlerTest {
     // REQ-002 SEC-7: an unexpected error is a 500 whose body names neither host nor exception
     @Test
     void unexpectedErrorIsGeneric() throws Exception {
-        ResultActions r = mvc.perform(post("/orders/alice/checkout"));
+        ResultActions r = mvc.perform(post("/orders/alice/checkout").header("Authorization", "Bearer t"));
 
         expectError(r, 500, "Internal server error");
         r.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("localhost"))));
@@ -68,7 +71,7 @@ class ApiExceptionHandlerTest {
     void unexpectedErrorIsLoggedAsJsonWithRequestId() throws Exception {
         MDC.put(AuditLog.REQUEST_ID_KEY, "req-500-abc");
         try (LogCapture logs = new LogCapture()) {
-            mvc.perform(post("/orders/alice/checkout"));
+            mvc.perform(post("/orders/alice/checkout").header("Authorization", "Bearer t"));
 
             List<JsonNode> lines = new ArrayList<>();
             for (ILoggingEvent e : logs.appEvents()) {
