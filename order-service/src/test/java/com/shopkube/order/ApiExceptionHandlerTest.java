@@ -35,8 +35,9 @@ class ApiExceptionHandlerTest {
         // An unexpected (non-CheckoutException) failure whose message names a host: it must never reach the caller.
         CartClient cart = mock(CartClient.class);
         when(cart.read(anyString())).thenThrow(new IllegalStateException("cannot reach localhost:1"));
-        mvc = MockMvcBuilders.standaloneSetup(new OrderController(cart, mock(ReservationClient.class)))
-                .setControllerAdvice(new ApiExceptionHandler(new AuditLog(Clock.systemUTC()))).build();
+        AuditLog audit = new AuditLog(Clock.systemUTC());
+        mvc = MockMvcBuilders.standaloneSetup(new OrderController(cart, mock(ReservationClient.class), audit))
+                .setControllerAdvice(new ApiExceptionHandler(audit)).build();
     }
 
     private static void expectError(ResultActions r, int status, String message) throws Exception {

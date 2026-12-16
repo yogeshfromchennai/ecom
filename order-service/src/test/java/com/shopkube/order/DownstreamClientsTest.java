@@ -18,7 +18,8 @@ import org.springframework.web.client.RestClientException;
 
 /**
  * CartClient and ReservationClient against a real local server, through the clients the application builds
- * (200 ms timeout here, 2 s in production): REQ-002 AC-13, AC-14, AC-18, OPS-10, SEC-5, SEC-7.
+ * (1 s timeout here, so a slow runner does not turn a response test into a timeout; the default is pinned by
+ * {@link #defaultTimeoutIsTwoSeconds}):REQ-002 AC-13, AC-14, AC-18, OPS-10, SEC-5, SEC-7.
  */
 class DownstreamClientsTest {
 
@@ -38,7 +39,7 @@ class DownstreamClientsTest {
     void setUp() throws Exception {
         cartStub = new StubServer();
         productStub = new StubServer();
-        Duration timeout = Duration.ofMillis(200);
+        Duration timeout = Duration.ofSeconds(1);
         cart = new CartClient(app.cartRestClient(cartStub.url(), timeout));
         ServiceCredentialConfig credential = new ServiceCredentialConfig(TestKeys.SERVICE_TOKEN, TestKeys.SECRET,
                 new AuditLog(Clock.systemUTC()));
@@ -157,7 +158,7 @@ class DownstreamClientsTest {
     // AC-18
     @Test
     void cartSlowerThanTheTimeoutIs502WithoutADownstreamStatus() {
-        cartStub.respond(200, CART_JSON).delay(1500);
+        cartStub.respond(200, CART_JSON).delay(3000);
 
         assertFailure(thrownBy(() -> cart.read(AUTH)), Outcome.CART_UNAVAILABLE, HttpStatus.BAD_GATEWAY,
                 "cart unavailable", null);
@@ -244,13 +245,30 @@ class DownstreamClientsTest {
 
     // AC-13
     @Test
-    void rejectedServiceCredentialIs502NotTheShoppers401() {
-        for (int rejected : new int[] {401, 403}) {
-            productStub.respond(rejected, "{\"error\":\"Unauthorized\"}");
+    void serviceCredentialRejectedWith401Is502NotTheShoppers401() {
+        productStub.respond(401, "{\"error\":\"Unauthorized\"}");
 
-            assertFailure(thrownBy(() -> reservations.reserve(1, 2)), Outcome.SERVICE_CREDENTIAL_REJECTED,
-                    HttpStatus.BAD_GATEWAY, "reservation failed", rejected);
+        assertFailure(thrownBy(() -> reservations.reserve(1, 2)), Outcome.SERVICE_CREDENTIAL_REJECTED,
+                HttpStatus.BAD_GATEWAY, "reservation failed", 401);
+    }
+
+    // AC-13
+    @Test
+    void serviceCredentialRejectedWith403Is502() {
+        productStub.respond(403, "{\"error\":\"Forbidden\"}");
+
+        assertFailure(thrownBy(() -> reservations.reserve(1, 2)), Outcome.SERVICE_CREDENTIAL_REJECTED,
+                HttpStatus.BAD_GATEWAY, "reservation failed", 403);
+    }
+
+    @Test
+    void defaultTimeoutIsTwoSeconds() throws Exception {
+        java.util.Properties props = new java.util.Properties();
+        try (var in = new org.springframework.core.io.ClassPathResource("application.properties")
+                .getInputStream()) {
+            props.load(in);
         }
+        assertThat(props.getProperty("downstream.timeout")).isEqualTo("2s");
     }
 
     // AC-18
@@ -272,11 +290,11 @@ class DownstreamClientsTest {
     // AC-18: the reserve is sent once, even when it times out
     @Test
     void reserveSlowerThanTheTimeoutIs502AndIsNotRetried() throws Exception {
-        productStub.respond(200, "").delay(1500);
+        productStub.respond(200, "").delay(3000);
 
         assertFailure(thrownBy(() -> reservations.reserve(1, 2)), Outcome.RESERVATION_FAILED,
                 HttpStatus.BAD_GATEWAY, "reservation failed", null);
-        Thread.sleep(400);
+        Thread.sleep(500); // time for a (wrong) resend to arrive
         assertThat(productStub.received()).hasSize(1);
     }
 

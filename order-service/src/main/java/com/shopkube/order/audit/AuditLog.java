@@ -51,6 +51,20 @@ public class AuditLog {
         write(Level.ERROR, line);
     }
 
+    /**
+     * The order was recorded but clearing the cart failed (AC-19, OPS-8). Only the order id and the downstream
+     * status (null for a timeout or refused connection) are written, never a token, body or exception message.
+     */
+    public void cartClearFailed(long orderId, Integer downstreamStatus) {
+        ObjectNode line = event("cart_clear_failed", "error");
+        line.put("orderId", orderId);
+        if (downstreamStatus != null) {
+            line.put("downstreamStatus", downstreamStatus);
+        }
+        putRequestId(line);
+        write(Level.WARN, line);
+    }
+
     /** The route log: method, matched route pattern (never the raw path) and status. */
     public void route(String method, String route, int status) {
         ObjectNode line = event("route", status >= 400 ? "error" : "ok");

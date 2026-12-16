@@ -7,11 +7,13 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
+import com.shopkube.order.audit.AuditLog;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 /** Order service: checks out a cart (cart-service) and reserves stock (product-service). */
 @RestController
@@ -20,12 +22,14 @@ public class OrderController {
 
     private final CartClient cart;
     private final ReservationClient reservations;
+    private final AuditLog audit;
     private final List<Order> orders = new CopyOnWriteArrayList<>();
     private final AtomicLong ids = new AtomicLong(1000);
 
-    public OrderController(CartClient cart, ReservationClient reservations) {
+    public OrderController(CartClient cart, ReservationClient reservations, AuditLog audit) {
         this.cart = cart;
         this.reservations = reservations;
+        this.audit = audit;
     }
 
     @PostMapping("/{user}/checkout")
@@ -42,8 +46,11 @@ public class OrderController {
             orders.add(order);
             try {
                 cart.clear(authorization);
+            } catch (RestClientResponseException e) {
+                // the order stands (AC-19): log it, still answer 201
+                audit.cartClearFailed(order.orderId(), e.getStatusCode().value());
             } catch (RestClientException e) {
-                // the order stands (AC-19); a failed clear is only not reported to the shopper
+                audit.cartClearFailed(order.orderId(), null);
             }
             return ResponseEntity.status(HttpStatus.CREATED).body(order);
         } catch (CheckoutException e) {
