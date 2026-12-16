@@ -1,6 +1,6 @@
 # Verification: REQ-002 KAN-11: Secure cart and order APIs with JWT and take user from token
 
-Verdict: PASS
+Verdict: NOT READY (O1 open; P3, P4 open)
 
 Scope: branch `sdlc/REQ-002` at `dc1e73f` (re-read for P1 and P2 after T20; the build and audit runs in [checks.md](checks.md) are still the ones recorded at `428493b`). No running app (`sdlc env up`, minikube, kubectl and deploy.ps1 not run, per instruction). Checks are automated tests, code reading and contract comparison. Live requests, Playwright and fault injection are not run; CI or QA must confirm them.
 
@@ -10,7 +10,7 @@ Result: 18 of 19 ACs verified by automated tests in the real security chain (AC-
 
 | Check | How (command) | Expected | Actual | Result |
 | --- | --- | --- | --- | --- |
-| 1a Backend test | `./mvnw.cmd -B -ntp -q test` (root) | exit 0, no Maven `[ERROR]` | no errors in output; all three modules ran | Pass |
+| 1a Backend test | `./mvnw.cmd -B -ntp -q test` (root) | exit 0, no Maven `[ERROR]` | no errors in output; all three modules ran; run at `dc1e73f` (Scope line) | Pass |
 | 1b Backend build | `.\mvnw.cmd -B -ntp -q -DskipTests package` | builds | passed at 428493b ([checks.md](checks.md)) | Pass (recorded) |
 | 1c Frontend typecheck, build, audit | `npx tsc --noEmit -p tsconfig.app.json`, `npx ng build --configuration production`, `npm audit --audit-level=high --omit=dev` | pass | passed at 428493b ([checks.md](checks.md)) | Pass (recorded) |
 | 1d Fresh install, dirty-machine check | `npm install --no-audit --no-fund` | clean install works | not re-run | Not run |
@@ -60,7 +60,7 @@ Result: 18 of 19 ACs verified by automated tests in the real security chain (AC-
 
 ## Open items (awaiting human decision)
 
-- O1 SEC-9 CVE check not run for cart-service, order-service or product-service (`.sdlc/reviews/REQ-002-cve.md`: "not run"). The plan lists it as risk RK-3, but `specs/REQ-002.md` Decisions has no entry accepting it, so it is not an accepted gap. A person must either run `trivy fs` on each service folder (or enable Dependabot alerts) and record the result, or record explicit acceptance of RK-3 in `specs/REQ-002.md` Decisions. This verification does not record any acceptance.
+- O1 SEC-9 CVE check not run for cart-service, order-service or product-service (`.sdlc/reviews/REQ-002-cve.md`: "not run"). The plan lists it as risk RK-3, but `specs/REQ-002.md` Decisions has no entry accepting it, so it is not an accepted gap. A person must either run `trivy fs` on each service folder (or enable Dependabot alerts) and record the result, or record explicit acceptance of RK-3 in `specs/REQ-002.md` Decisions. This verification does not record any acceptance. The design requires the CVE check before merge (`docs/design/REQ-002/README.md:74`, `docs/design/REQ-002/security.md:70`), so the merge condition is not met, and the release gate is unmet too: `docs/plan/REQ-002/release-plan.md:27` requires "CI green (REL-2, REL-4)", and CI has no backend CVE step.
 
 ## Accepted gaps (not failures)
 
