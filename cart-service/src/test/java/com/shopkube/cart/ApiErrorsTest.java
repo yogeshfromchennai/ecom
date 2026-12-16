@@ -51,6 +51,21 @@ class ApiErrorsTest extends CartSpringTestBase {
                         org.hamcrest.Matchers.containsString("secret-looking-text"))));
     }
 
+    // REQ-002 AC-2: productId is required; a missing or null one is 400, not "unknown product"
+    @Test
+    void missingProductIdIs400() throws Exception {
+        expectError(mvc.perform(post("/cart/me/items").header("Authorization", bearer("alice"))
+                .contentType(MediaType.APPLICATION_JSON).content("{}")), 400, "Invalid request");
+    }
+
+    // REQ-002 AC-2
+    @Test
+    void nullProductIdIs400() throws Exception {
+        expectError(mvc.perform(post("/cart/me/items").header("Authorization", bearer("alice"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"productId\":null,\"qty\":2}")), 400,
+                "Invalid request");
+    }
+
     // api.md: path id that is not a number is a type mismatch, not an ErrorResponse
     @Test
     void nonNumericProductIdIs400() throws Exception {
