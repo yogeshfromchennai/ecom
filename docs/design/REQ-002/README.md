@@ -19,7 +19,7 @@ Status: approved · Spec: specs/REQ-002.md · Size: M
 - Modules are standalone: root `pom.xml` and `cart-service/Dockerfile` build per folder, as do `deploy.ps1` and CI.
 - Order RestClients have no timeouts (AC-18).
 - `k8s/shopkube.yaml` mounts `JWT_SECRET` only in auth-service; probes are `/actuator/health/*`.
-- Q1 open; design assumes (b), no shim.
+- Q1 decided (a): merge alone, no shim.
 
 ## Options
 Both options use `spring-boot-starter-oauth2-resource-server` and ADR-0003 for reserve; they differ in packaging (ADR-0004).
@@ -80,7 +80,7 @@ flowchart LR
 ## Migration, rollout and compatibility
 - Data migration: delete `cart:*` at rollout (R1; demo data; cannot be undone).
 - Backward compatibility: breaking by design (AC-6). The Angular cart, checkout and orders break until REQ-003.
-- Rollout: create `service-credentials`, then `deploy.ps1` restarts all services. Under Q1(b), merge only together with REQ-003.
+- Rollout: create `service-credentials`, then `deploy.ps1` restarts all services. Under Q1(a), REQ-002 merges alone.
 - Rollback: revert, redeploy; carts not restored.
 
 ## Cost and capacity
@@ -102,7 +102,7 @@ No new cost or pods; local HS256 checks keep NFR p95 targets.
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |
 | --- | --- | --- | --- |
-| **Q1 unanswered (gate decision):** UI broken on `main` (R3) | high | high | Confirm (b). `auto_merge: true` in `sdlc.config.yaml`: hold the REQ-002 PR until REQ-003 is ready |
+| UI broken on `main` until REQ-003 (R3) | certain | high | Accepted by Q1(a): merge alone; `auto_merge: true` unchanged |
 | ADR-0001 trigger "key in more than three services" met (R2) | certain | high | Gate accepts or reopens; asymmetric keys are out of scope in the spec |
 | Verifier copies drift | medium | high | Shared AC-4 table; review check (ADR-0004) |
 | Order and product have no tests | high | medium | Characterization tests first |
