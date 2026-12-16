@@ -22,7 +22,7 @@ API reference: `docs/api/openapi.yaml`. Architecture: `docs/architecture/overvie
 ## Configure
 Prerequisites: Docker Desktop (running), minikube, kubectl.
 
-Create three Secrets once per cluster, before the first deploy. Values never go in git. Steps: `docs/runbooks/auth-service.md` ("Create the Secrets").
+Create three Secrets once per cluster, before the first deploy. Values never go in git. Steps: `docs/runbooks/auth-service.md` ("Create the Secrets") and `docs/runbooks/cart-order-jwt.md` (`service-credentials`).
 
 | Secret | Keys |
 |---|---|
@@ -30,16 +30,16 @@ Create three Secrets once per cluster, before the first deploy. Values never go 
 | `auth-secrets` | `JWT_SECRET` (required; auth, cart, order and product read it); `ADMIN_USERNAME` and `ADMIN_PASSWORD` (optional, set both or neither) |
 | `service-credentials` | `RESERVE_SERVICE_TOKEN` (required; order and product only) |
 
-Settings. Every one has a default; "Secret" means never commit or print the value.
+Settings. Most have a default; "Secret" means never commit or print the value.
 
 | Variable | Used by | Default | Secret | Set in |
 |---|---|---|---|---|
 | `JWT_SECRET` | auth, cart, order, product | none: startup fails | yes | Secret `auth-secrets` |
 | `RESERVE_SERVICE_TOKEN` | order, product | none: startup fails | yes | Secret `service-credentials` |
-| `CART_SERVICE_URL`, `PRODUCT_SERVICE_URL` | order (cart: product only) | `localhost:8082`, `localhost:8081` | no | Deployment env |
+| `CART_SERVICE_URL`, `PRODUCT_SERVICE_URL` | order: both; cart: `PRODUCT_SERVICE_URL` | `http://localhost:8082`, `http://localhost:8081` | no | Deployment env |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | auth-service | unset: no admin, one warning | yes | Secret `auth-secrets` |
 | `REDIS_PASSWORD` | auth-service, cart-service, redis | empty: no password (local only) | yes | Secret `redis-auth` |
-| `REDIS_HOST` | auth-service | `localhost` (`redis` in Kubernetes) | no | Deployment env |
+| `REDIS_HOST` | auth-service, cart-service | `localhost` (`redis` in Kubernetes) | no | Deployment env |
 | `REDIS_TIMEOUT_MS` | auth-service | `2000` | no | Deployment env |
 | `JWT_TTL_SECONDS` | auth-service | `3600` | no | Deployment env |
 | `BCRYPT_COST` | auth-service | `10` (allowed 10-12) | no | Deployment env |
@@ -53,7 +53,7 @@ Full list with comments: `.env.example` in each of the four services. The fronte
 
 It checks that the three Secrets exist (it never reads their values), starts minikube, builds the five images inside minikube's Docker daemon (Maven and npm run inside multi-stage Docker builds, so no local JDK/Node is needed), applies `k8s/shopkube.yaml` and opens the shop.
 
-The first deploy after REQ-001 resets carts once, because Redis now has a volume. Users are kept. After the REQ-002 deploy, delete the old `cart:*` keys once (irreversible; command in the runbook, "Rollout").
+The first deploy after REQ-001 resets carts once, because Redis now has a volume. Users are kept. After the REQ-002 deploy, delete the old `cart:*` keys once (irreversible; command in `docs/runbooks/cart-order-jwt.md`, "Rollout").
 
 ## Shop API routes (REQ-002)
 Cart and order calls need `Authorization: Bearer <token>` from `POST /api/auth/login`. The user is the token's `sub`: no user name goes in the path. Without a valid token the answer is 401. Contracts: `docs/design/REQ-002/api.md`.
@@ -65,7 +65,7 @@ Cart and order calls need `Authorization: Bearer <token>` from `POST /api/auth/l
 | `POST /api/orders/me/checkout`, `GET /api/orders/me` | user |
 | `POST /api/products/{id}/reserve` | order-service only (`X-Service-Token`); a user token gets 403 |
 
-The old `/api/cart/{user}` and `/api/orders/{user}` routes are gone (404). The Angular app has no login yet, so its cart and checkout stop working until REQ-003.
+The old `/api/cart/{user}` and `/api/orders/{user}` routes are gone (404 with a token, 401 without one). The Angular app has no login yet, so its cart and checkout stop working until REQ-003.
 
 Useful commands:
 ```powershell
@@ -77,7 +77,7 @@ minikube service frontend -n shopkube --url
 kubectl delete namespace shopkube   # remove everything, including Redis data
 ```
 
-Operations (secrets, rollout, recovery, rollback): `docs/runbooks/auth-service.md`.
+Operations (secrets, rollout, recovery, rollback): `docs/runbooks/auth-service.md`; cart, order and product tokens: `docs/runbooks/cart-order-jwt.md`.
 
 ## Test
 From the repo root (Docker is needed for the Redis integration test in auth-service):
@@ -103,7 +103,7 @@ Manual checks, minikube only: `auth-service/uat/uat.ps1` (auth UAT), `auth-servi
 ## Run locally without Kubernetes
 `mvn package` in this folder builds all four services (root `pom.xml` is an aggregator).
 
-Export the settings first (the apps do not read `.env` files; see each `.env.example` and the runbook, "Local run"). Use the same `JWT_SECRET` in all four services and the same `RESERVE_SERVICE_TOKEN` in order and product. Each service refuses to start without its required settings.
+Export the settings first (the apps do not read `.env` files; see each `.env.example` and `docs/runbooks/cart-order-jwt.md`, "Local run"). Use the same `JWT_SECRET` in all four services and the same `RESERVE_SERVICE_TOKEN` in order and product. Each service refuses to start without its required settings.
 
 - Product on 8081, cart on 8082 (needs Redis on localhost:6379), order on 8083 (`--server.port=808x`). Needs `JWT_SECRET` (all three) and `RESERVE_SERVICE_TOKEN` (order, product).
 - Auth on 8084 (`--server.port=8084`): needs Redis and `JWT_SECRET`. Steps in `auth-service/README.md`.
