@@ -92,7 +92,7 @@ UAT scenarios: 1 = AC-5 and AC-7; 2 = AC-3, AC-4, AC-12; 3 = AC-11 and AC-15.
 
 ## Known limitations
 - Frontend: `frontend/src/app/shop.service.ts` still calls the old `/api/cart/{user}` and `/api/orders/{user}` routes. Cart, checkout and orders in the UI fail until REQ-003 (R3, Q1 a).
-- Release: `operations.md` (Hold the PR) and `test-plan.md` (merge with REQ-003, Q1 b) disagree with the decision Q1 (a). Confirm before merging to `main`.
+- Release: per decision Q1 (a), REQ-002 merges alone; the UI stays broken until REQ-003. Do not hold the PR for REQ-003.
 - P1 open: `POST /cart/me/items` with no `productId` returns 404 `unknown product`; api.md requires 400 `Invalid request`.
 - Cart quantity 0 or negative is accepted; checkout then returns 409 `only N left of <name>`. Out of scope per spec.
 - K1: a checkout that fails after some reserves keeps the stock reserved. Orders are in memory and lost on order-service restart. No idempotency: a repeated checkout creates a second order.
