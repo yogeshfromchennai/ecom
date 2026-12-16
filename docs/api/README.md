@@ -16,9 +16,11 @@ Update it in the same change as any endpoint, status or message change (`docs/st
 | POST | `/api/orders/me/checkout` | Bearer JWT | Turn the cart into an order | 201 |
 | GET | `/api/orders/me` | Bearer JWT | List the caller's orders, newest first | 200 |
 | GET | `/api/products`, `/api/products/{productId}` | none | List or get products | 200 |
-| POST | `/api/products/{productId}/reserve` | `X-Service-Token` | Reserve stock (order-service only, not routed for browsers) | 200 |
+| POST | `/api/products/{productId}/reserve` | `X-Service-Token` | Reserve stock (order-service only; nginx strips the header, so a browser gets 401 or 403) | 200 |
 
-The cart and order owner is the token `sub`; there is no user id in the path. The old `/cart/{user}...` and `/orders/{user}...` routes are removed and give 404 `Not found` (REQ-002 AC-6). This is a breaking, unversioned change.
+The cart and order owner is the token `sub`; there is no user id in the path. The old `/cart/{user}...` and `/orders/{user}...` routes are removed: 404 `Not found` with a token, 401 without one (REQ-002 AC-3, AC-6). This is a breaking, unversioned change.
+
+Status codes for the shop routes: 401 `Unauthorized` (missing, bad or expired token; `WWW-Authenticate: Bearer`), 403 `Forbidden` (user token on reserve), 404 (unknown product, or an old route with a token), 400 `cart is empty`, 409 `only N left of <name>`, 502 `cart unavailable` or `reservation failed` (checkout). Contract: `docs/api/openapi.yaml`.
 
 Cluster-internal only, not routed by nginx: `/actuator/health/liveness`, `/actuator/health/readiness`, `/actuator/metrics/**`.
 

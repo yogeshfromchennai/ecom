@@ -92,7 +92,7 @@ $env:REDIS_HOST = 'localhost'
 
 ## Rollout
 
-1. Create both Secrets.
+1. Create the Secrets: `redis-auth`, `auth-secrets`, and `service-credentials` since REQ-002 (`docs/runbooks/cart-order-jwt.md`, "Secrets").
 2. Deploy: `powershell -ExecutionPolicy Bypass -File deploy.ps1`. It stops before building if a required Secret or key is missing (REL-1).
 3. Expect one short Redis outage. On the first rollout, existing carts are lost once.
 4. Smoke test. In a second window: `kubectl -n shopkube port-forward svc/frontend 8081:80`. Then:

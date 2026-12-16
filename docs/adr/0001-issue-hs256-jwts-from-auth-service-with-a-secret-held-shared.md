@@ -40,3 +40,8 @@ Found in the build (2026-12-14, REQ-001; decision unchanged):
 - The same key also derives the audit username hash (HMAC-SHA256, SEC-8, `audit/UsernameHasher`). Anyone with `JWT_SECRET` can match usernames in logs. Rotating the key changes the hashes as well as the tokens.
 - Startup refuses a key that is blank, `changeme`, a single repeated character, or under 32 bytes (`token/JwtConfig`). Messages never print the key.
 - Build uses Spring Boot 3.3.13, not 3.3.5 as in the spec. 3.3.x is out of OSS support; the accepted gap is in `specs/REQ-001.md` Decisions.
+
+Found in REQ-002 (2026-12-16; decision unchanged):
+- The trigger in Follow-up is met: the key now reaches four services (auth, cart, order, product). Spec R2 (`specs/REQ-002.md`) records the residual risk: any key holder can mint any user's token. Accepted for the local demo only; RS256 with JWKS before real data or non-local use.
+- The verifiers copy the rules above (ADR-0004). Each holds the key, so each can derive the same username hash (product-service's audit copy takes the key too).
+- The key rules (32+ bytes, no placeholder) are the same in all four services. A key change needs all four restarted (runbook: `docs/runbooks/cart-order-jwt.md`, "Rotate a Secret").
