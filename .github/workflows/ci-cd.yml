@@ -77,8 +77,10 @@ jobs:
           set -euo pipefail
           redis_password=$(openssl rand -hex 32)
           jwt_secret=$(openssl rand -hex 48)
+          reserve_token=$(openssl rand -hex 48) # OPS-6: service credential, differs from the signing key (SEC-4)
           echo "::add-mask::$redis_password"
           echo "::add-mask::$jwt_secret"
+          echo "::add-mask::$reserve_token"
           kubectl create namespace shopkube --save-config
           create_secret() {
             printf 'apiVersion: v1\nkind: Secret\nmetadata: {name: %s, namespace: shopkube}\nstringData: {%s: "%s"}\n' "$@" |
@@ -86,25 +88,24 @@ jobs:
           }
           create_secret redis-auth REDIS_PASSWORD "$redis_password"
           create_secret auth-secrets JWT_SECRET "$jwt_secret"
+          create_secret service-credentials RESERVE_SERVICE_TOKEN "$reserve_token"
+      # REL-4, OPS-4, SEC-8: the manifest must scope the Secrets before anything is deployed.
+      - name: Check manifest
+        run: pwsh -NoProfile -File k8s/check-manifest.ps1
       - name: Deploy
         run: |
           kubectl apply -f k8s/shopkube.yaml
           kubectl -n shopkube rollout status deployment --timeout=300s
           kubectl -n shopkube get pods,svc
-      - name: End-to-end test (browse, add to cart, checkout)
+      - name: End-to-end test (public pages)
         run: |
           kubectl -n shopkube port-forward svc/frontend 8080:80 >/dev/null 2>&1 &
           sleep 5
           set -x
           curl -fsS http://localhost:8080/ | grep -q "<app-root>"
           curl -fsS http://localhost:8080/api/products | jq -e 'length == 6'
-          curl -fsS -X POST -H 'Content-Type: application/json' \
-               -d '{"productId":1,"qty":2}' http://localhost:8080/api/cart/ci-user/items | jq -e '.total == 159.98'
-          ORDER=$(curl -fsS -X POST http://localhost:8080/api/orders/ci-user/checkout)
-          echo "$ORDER" | jq -e '.status == "CONFIRMED"'
-          curl -fsS http://localhost:8080/api/products/1 | jq -e '.stock == 23'
-          curl -fsS http://localhost:8080/api/cart/ci-user | jq -e '.items | length == 0'
-      # REL-3: no `set -x` here, it would print the password and token.
+          curl -fsS http://localhost:8080/api/products/1 | jq -e '.stock == 25'
+      # REL-3, SEC-8: no `set -x` here, it would print passwords, tokens and the service credential.
       - name: End-to-end test (register, login, me, 401)
         run: |
           set -euo pipefail
@@ -112,9 +113,15 @@ jobs:
           sleep 5
           api=http://localhost:8081/api/auth
           out="$RUNNER_TEMP/auth-response.json"
-          user="ci$(openssl rand -hex 4)"
+          # two shoppers, for the isolation checks (AC-5); random names and passwords, masked
+          user="cia$(openssl rand -hex 4)"
+          other="cib$(openssl rand -hex 4)"
           password="Aa1$(openssl rand -hex 16)"
+          other_password="Aa1$(openssl rand -hex 16)"
           echo "::add-mask::$password"
+          echo "::add-mask::$other_password"
+          echo "::add-mask::$user"
+          echo "::add-mask::$other"
 
           # expect <status> <jq filter> <curl args...>; the response body is never printed
           expect() {
@@ -122,7 +129,8 @@ jobs:
             shift 2
             got=$(curl -sS -o "$out" -w '%{http_code}' "$@")
             if [ "$got" != "$want" ] || ! jq -e "$filter" "$out" >/dev/null; then
-              echo "::error title=auth e2e failed::${!#}: expected $want and $filter, got $got"
+              # the filter is not printed: it can carry a user name (SEC-7)
+              echo "::error title=e2e failed::${!#}: expected $want and the body check, got $got"
               exit 1
             fi
             echo "ok: ${!#} -> $got"
@@ -143,6 +151,104 @@ jobs:
           credentials "$user" "${password}x" | expect 401 "$denied" -H "$json" -d @- "$api/login"
           credentials "${user}x" "$password" | expect 401 "$denied" -H "$json" -d @- "$api/login"
           expect 401 '. == {"error":"Unauthorized"}' "$api/me"
+
+          # AC-17, AC-5, AC-7: the second shopper, then both shop through /api with their own tokens
+          credentials "$other" "$other_password" | expect 201 '.roles == ["CUSTOMER"]' -H "$json" -d @- "$api/register"
+          credentials "$other" "$other_password" | expect 200 '.token | length > 0' -H "$json" -d @- "$api/login"
+          other_token=$(jq -r .token "$out")
+          echo "::add-mask::$other_token"
+
+          # Values the log scan must not find in any service log (OPS-6, SEC-7). Owner-only file, removed by the scan.
+          scan="$RUNNER_TEMP/scan-values"
+          ( umask 077
+            printf '%s\n' "$user" "$other" "$password" "$other_password" "$token" "$other_token" > "$scan" )
+
+          shop=http://localhost:8081/api
+          bearer() { printf 'Authorization: Bearer %s' "$1"; }
+          unauth='. == {"error":"Unauthorized"}'
+          item() { printf '{"productId":%s,"qty":%s}' "$1" "$2"; }
+
+          bearer "$other_token" | expect 200 '.items | length == 1 and .[0].productId == 2' \
+            -H @- -H "$json" -d "$(item 2 1)" "$shop/cart/me/items"
+          bearer "$token" | expect 200 '.total == 159.98' -H @- -H "$json" -d "$(item 1 2)" "$shop/cart/me/items"
+          # naming the other shopper in the query changes nothing: the owner is the token's subject (AC-5)
+          bearer "$token" | expect 200 '.items | map(.productId) == [1]' -H @- "$shop/cart/me?username=$other&user=$other"
+          # the old per-user routes are gone (AC-6)
+          for old in cart orders; do
+            got=$(bearer "$token" | curl -sS -o /dev/null -w '%{http_code}' -H @- "$shop/$old/$other")
+            [ "$got" = 404 ] || { echo "::error title=e2e failed::old $old route: expected 404, got $got"; exit 1; }
+            echo "ok: old $old route -> $got"
+          done
+          bearer "$token" | expect 200 '.items | length == 1' -H @- "$shop/cart/me"
+          bearer "$other_token" | expect 200 '.items | map(.productId) == [2]' -H @- "$shop/cart/me"
+
+          bearer "$token" | expect 201 ".status == \"CONFIRMED\" and .user == \"$user\"" -H @- -X POST "$shop/orders/me/checkout"
+          expect 200 '.stock == 23' "$shop/products/1"
+          bearer "$token" | expect 200 '.items | length == 0' -H @- "$shop/cart/me"
+          bearer "$token" | expect 200 "length == 1 and .[0].user == \"$user\"" -H @- "$shop/orders/me"
+          # the other shopper still has their cart and no orders (AC-5, AC-8)
+          bearer "$other_token" | expect 200 '.items | length == 1' -H @- "$shop/cart/me"
+          bearer "$other_token" | expect 200 '. == []' -H @- "$shop/orders/me"
+
+          # 401: no token, a tampered token, an unsigned alg=none token; old and new routes (AC-3, AC-4)
+          b64url() { base64 -w0 | tr '+/' '-_' | tr -d '='; }
+          unsigned="$(printf '{"alg":"none"}' | b64url).$(printf '{"sub":"%s","roles":["ADMIN"],"exp":4102444800}' "$user" | b64url)."
+          echo "::add-mask::$unsigned"
+          expect 401 "$unauth" "$shop/cart/me"
+          expect 401 "$unauth" -X POST "$shop/orders/me/checkout"
+          expect 401 "$unauth" "$shop/orders/me"
+          expect 401 "$unauth" "$shop/cart/$user"
+          bearer "${token}x" | expect 401 "$unauth" -H @- "$shop/cart/me"
+          bearer "$unsigned" | expect 401 "$unauth" -H @- "$shop/orders/me"
+
+          # Reserve is for order-service only (AC-12, SEC-6). Via /api and straight to product-service:
+          # a shopper's token is 403, no token is 401, and the real credential sent through /api is 401
+          # because nginx strips it. Stock stays 23.
+          reserve_token=$(kubectl -n shopkube get secret service-credentials -o jsonpath='{.data.RESERVE_SERVICE_TOKEN}' | base64 -d)
+          echo "::add-mask::$reserve_token"
+          printf '%s\n' "$reserve_token" >> "$scan"
+          kubectl -n shopkube port-forward svc/product-service 8082:8080 >/dev/null 2>&1 &
+          sleep 3
+          reserve='{"qty":1}'
+          for base in "$shop" http://localhost:8082; do
+            bearer "$token" | expect 403 '. == {"error":"Forbidden"}' -H @- -H "$json" -d "$reserve" "$base/products/1/reserve"
+            expect 401 "$unauth" -H "$json" -d "$reserve" "$base/products/1/reserve"
+          done
+          printf 'X-Service-Token: %s' "$reserve_token" |
+            expect 401 "$unauth" -H @- -H "$json" -d "$reserve" "$shop/products/1/reserve"
+          expect 401 "$unauth" -H 'X-Service-Token: wrong' -H "$json" -d "$reserve" http://localhost:8082/products/1/reserve
+          expect 200 '.stock == 23' "$shop/products/1"
+      # OPS-6, SEC-7, SEC-8: the service logs must not hold a token, a password, the signing key, the service
+      # credential or a user name. A hit names the service and the kind of value, never the value.
+      - name: Scan service logs for tokens, credentials and user names
+        run: |
+          set -euo pipefail
+          scan="$RUNNER_TEMP/scan-values"
+          trap 'rm -f "$scan"' EXIT
+          jwt_secret=$(kubectl -n shopkube get secret auth-secrets -o jsonpath='{.data.JWT_SECRET}' | base64 -d)
+          redis_password=$(kubectl -n shopkube get secret redis-auth -o jsonpath='{.data.REDIS_PASSWORD}' | base64 -d)
+          echo "::add-mask::$jwt_secret"
+          echo "::add-mask::$redis_password"
+          printf '%s\n' "$jwt_secret" "$redis_password" >> "$scan"
+          failed=0
+          for d in product-service cart-service order-service auth-service; do
+            log="$RUNNER_TEMP/$d.log"
+            kubectl -n shopkube logs "deploy/$d" --tail=-1 > "$log"
+            if [ ! -s "$log" ]; then
+              echo "::error title=log scan::$d produced no log, nothing was scanned"
+              failed=1
+              continue
+            fi
+            # known values, then the shape of a JWT or an Authorization header
+            if grep -qF -f "$scan" "$log" || grep -qE 'eyJ[A-Za-z0-9_-]{10,}|[Bb]earer [A-Za-z0-9._-]{10,}' "$log"; then
+              echo "::error title=log scan::$d logged a token, credential or user name (SEC-7)"
+              failed=1
+            else
+              echo "ok: $d log is clean ($(wc -l < "$log") lines)"
+            fi
+            rm -f "$log"
+          done
+          exit $failed
       - name: Diagnostics on failure
         if: failure()
         run: |
