@@ -80,7 +80,7 @@ Each has a `security/` package (JWT decoder and key rules, deny-by-default chain
 
 ## Known gaps
 - Spring Boot 3.3.x is out of open-source support in all four services. Gap accepted in `specs/REQ-001.md`; REQ-002 stays on 3.3.x (`docs/design/REQ-002/README.md`). Upgrade is a follow-up.
-- CVE scan not run for cart, order and product (REL-2, risk RK-3; `.sdlc/reviews/REQ-002-cve.md`). The versions are recorded, with no findings either way. Pending a human decision before merge.
+- CVE scan not run for cart, order and product (REL-2, risk RK-3; `.sdlc/reviews/REQ-002-cve.md`). The versions are recorded, with no findings either way. Risk RK-3 accepted by the repo owner in `specs/REQ-002.md` Decisions (2026-12-16 10:28).
 - Any holder of `JWT_SECRET` can mint any user's token. The key now reaches four services (auth, cart, order, product), which meets ADR-0001's follow-up trigger (spec R2). Accepted for the local demo only; RS256 with JWKS before real data or non-local use.
 - The reserve credential is static and travels over plain HTTP. Anyone who can read Secrets in `shopkube`, or sniff in-cluster traffic, can reserve (ADR-0003).
 - Shop APIs have no rate or body-size limits; only the auth credential endpoints are limited, at nginx (accepted, spec section 6).
