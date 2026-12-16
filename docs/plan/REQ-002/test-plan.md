@@ -87,5 +87,5 @@ A person creates Secrets and deploys (shared cluster); CI e2e scripts most steps
 
 ## Entry and exit criteria
 - Start: TEST-2 passes on unchanged code.
-- Done: all must and should ACs, regression, e2e green; NFR-1 met; no unaccepted high CVE or finding (R2 accepted at gate); merge with REQ-003 (Q1(b)).
+- Done: all must and should ACs, regression, e2e green; NFR-1 met; no unaccepted high CVE or finding (R2 accepted at gate); merges alone (Q1(a)); UI journeys stay broken until REQ-003.
 - Untested (accepted): stalled response body, K1.

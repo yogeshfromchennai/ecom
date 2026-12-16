@@ -2,7 +2,7 @@
 
 <!-- Format: short. Keep this document under 700 words. Refer to other documents by ID (AC-3, BR-2, Q4, a file path) instead of copying them. A section that does not apply gets one line: "n/a: <reason>". Prefer tables and one-line bullets to prose. Ask only questions that block approval or change scope. -->
 
-Option A, ADR-0003, ADR-0004. 2026-12-14. Assumes Q1 (b).
+Option A, ADR-0003, ADR-0004. 2026-12-14. Decision Q1 (a).
 
 ## Work to build
 - OPS-1: `JWT_SECRET` setting and startup check in cart, order, product (AC-16).
@@ -19,7 +19,7 @@ Option A, ADR-0003, ADR-0004. 2026-12-14. Assumes Q1 (b).
 
 ## Deployment
 - No new service, volume or NetworkPolicy; nginx: SEC-6.
-- **Hold the PR** (`auto_merge: true` in `sdlc.config.yaml`): before the PR stage a human sets it `false` and keeps the PR draft. Stack REQ-003 on this branch; merge both to `main` together.
+- **Merge alone** (Q1 (a)): `auto_merge: true` in `sdlc.config.yaml` stays. The UI cart, checkout and orders are broken on `main` until REQ-003 ships (R3, accepted).
 
 Rollout:
 1. Create the Secret: `New-ShopSecret service-credentials @{ RESERVE_SERVICE_TOKEN = New-RandomHex 48 }` (functions in the runbook).
@@ -77,4 +77,4 @@ Runbook (namespace `shopkube`):
 - R10: find the source (old client?). Leaked credential: recreate, then R6.
 - R11: `describe pod`, logs; fix the Secret, restart.
 
-Rollback: `git revert` REQ-002 **and** REQ-003, then `deploy.ps1` (no `rollout undo`: tag `1.0` is rebuilt). Deleted carts are not restored; reserve is open again.
+Rollback: `git revert` REQ-002 (and REQ-003 if already merged), then `deploy.ps1` (no `rollout undo`: tag `1.0` is rebuilt). Deleted carts are not restored; reserve is open again.

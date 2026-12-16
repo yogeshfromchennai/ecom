@@ -101,7 +101,7 @@ All use `Error`.
 - Reserve with `Authorization`: `X-Service-Token` ignored (bad JWT 401, valid 403). Without it: correct token accepted, else 401.
 - Idempotency: none; `qty` defaults to 1, adds increment, concurrent checkouts each create orders. No client auto-retry. A 502 may leave stock reserved (K1).
 - Pagination, limits: n/a: array kept (BR-5); no new limits.
-- Compatibility: breaking, unversioned (AC-6, Q1(b)).
+- Compatibility: breaking, unversioned (AC-6, Q1(a)).
 - Code PR adds these to `docs/api/openapi.yaml`.
 
 ## Integrations
