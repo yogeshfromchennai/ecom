@@ -158,8 +158,17 @@ class QaSecurityBlackBoxTest {
         }
     }
 
+    /** SEC-7, D2: an unmapped path such as /cart/bob must not reach the log (PageNotFound logger is OFF). */
     @Test
-    void headersCorsAndLogs() throws Exception {
+    void unmappedPathIsNotLogged() throws Exception {
+        try (LogCapture logs = new LogCapture()) {
+            send("GET", "/cart/bob-secret-name", null, "Authorization", "Bearer " + tok("alice", "CUSTOMER"));
+            assertThat(LogCapture.text(logs.events())).doesNotContain("bob-secret-name");
+        }
+    }
+
+    @Test
+    void headersCorsAndLogs()throws Exception {
         HttpResponse<String> r = send("GET", "/products", null, "Origin", "http://evil.example");
         assertThat(r.headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
         assertThat(r.headers().firstValue("Server")).isEmpty();
