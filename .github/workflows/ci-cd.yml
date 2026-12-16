@@ -101,7 +101,6 @@ jobs:
         run: |
           kubectl -n shopkube port-forward svc/frontend 8080:80 >/dev/null 2>&1 &
           sleep 5
-          set -x
           curl -fsS http://localhost:8080/ | grep -q "<app-root>"
           curl -fsS http://localhost:8080/api/products | jq -e 'length == 6'
           curl -fsS http://localhost:8080/api/products/1 | jq -e '.stock == 25'
@@ -125,15 +124,17 @@ jobs:
 
           # expect <status> <jq filter> <curl args...>; the response body is never printed
           expect() {
-            local want=$1 filter=$2 got
+            local want=$1 filter=$2 got url
             shift 2
+            url=${!#}
+            url=${url%%\?*}
             got=$(curl -sS -o "$out" -w '%{http_code}' "$@")
             if [ "$got" != "$want" ] || ! jq -e "$filter" "$out" >/dev/null; then
-              # the filter is not printed: it can carry a user name (SEC-7)
-              echo "::error title=e2e failed::${!#}: expected $want and the body check, got $got"
+              # the last argument is the URL: its query string is cut off and the filter is not printed (SEC-7)
+              echo "::error title=e2e failed::$url: expected $want and the body check, got $got"
               exit 1
             fi
-            echo "ok: ${!#} -> $got"
+            echo "ok: $url -> $got"
           }
           # credentials <username> <password>, sent to curl on stdin
           credentials() { printf '{"username":"%s","password":"%s"}' "$1" "$2"; }
@@ -173,11 +174,13 @@ jobs:
           bearer "$token" | expect 200 '.total == 159.98' -H @- -H "$json" -d "$(item 1 2)" "$shop/cart/me/items"
           # naming the other shopper in the query changes nothing: the owner is the token's subject (AC-5)
           bearer "$token" | expect 200 '.items | map(.productId) == [1]' -H @- "$shop/cart/me?username=$other&user=$other"
-          # the old per-user routes are gone (AC-6)
+          # the old per-user routes are gone for every method (AC-6)
           for old in cart orders; do
-            got=$(bearer "$token" | curl -sS -o /dev/null -w '%{http_code}' -H @- "$shop/$old/$other")
-            [ "$got" = 404 ] || { echo "::error title=e2e failed::old $old route: expected 404, got $got"; exit 1; }
-            echo "ok: old $old route -> $got"
+            for method in GET POST DELETE; do
+              got=$(bearer "$token" | curl -sS -o /dev/null -w '%{http_code}' -X "$method" -H @- "$shop/$old/$other")
+              [ "$got" = 404 ] || { echo "::error title=e2e failed::old $old route, $method: expected 404, got $got"; exit 1; }
+              echo "ok: old $old route, $method -> $got"
+            done
           done
           bearer "$token" | expect 200 '.items | length == 1' -H @- "$shop/cart/me"
           bearer "$other_token" | expect 200 '.items | map(.productId) == [2]' -H @- "$shop/cart/me"
@@ -224,29 +227,51 @@ jobs:
         run: |
           set -euo pipefail
           scan="$RUNNER_TEMP/scan-values"
-          trap 'rm -f "$scan"' EXIT
+          log="$RUNNER_TEMP/pod.log"
+          # the value list and the log copy are removed on any exit, a failed scan included
+          trap 'rm -f "$scan" "$log"' EXIT
           jwt_secret=$(kubectl -n shopkube get secret auth-secrets -o jsonpath='{.data.JWT_SECRET}' | base64 -d)
           redis_password=$(kubectl -n shopkube get secret redis-auth -o jsonpath='{.data.REDIS_PASSWORD}' | base64 -d)
           echo "::add-mask::$jwt_secret"
           echo "::add-mask::$redis_password"
           printf '%s\n' "$jwt_secret" "$redis_password" >> "$scan"
+          # found <pattern flag> : 0 when the log holds a match, 1 when clean; a grep error (status 2+) stops the step
+          found() {
+            local rc=0
+            grep -q "$@" "$log" || rc=$?
+            if [ "$rc" -gt 1 ]; then
+              echo "::error title=log scan::grep failed (status $rc), the log was not scanned"
+              exit 1
+            fi
+            [ "$rc" -eq 0 ]
+          }
           failed=0
-          for d in product-service cart-service order-service auth-service; do
-            log="$RUNNER_TEMP/$d.log"
-            kubectl -n shopkube logs "deploy/$d" --tail=-1 > "$log"
-            if [ ! -s "$log" ]; then
-              echo "::error title=log scan::$d produced no log, nothing was scanned"
+          # every pod of every service, the frontend gateway included (cart and frontend run two replicas)
+          for d in product-service cart-service order-service auth-service frontend; do
+            pods=$(kubectl -n shopkube get pods -l "app=$d" -o jsonpath='{.items[*].metadata.name}')
+            if [ -z "$pods" ]; then
+              echo "::error title=log scan::$d has no pod, nothing was scanned"
               failed=1
               continue
             fi
-            # known values, then the shape of a JWT or an Authorization header
-            if grep -qF -f "$scan" "$log" || grep -qE 'eyJ[A-Za-z0-9_-]{10,}|[Bb]earer [A-Za-z0-9._-]{10,}' "$log"; then
-              echo "::error title=log scan::$d logged a token, credential or user name (SEC-7)"
-              failed=1
-            else
-              echo "ok: $d log is clean ($(wc -l < "$log") lines)"
-            fi
-            rm -f "$log"
+            for pod in $pods; do
+              # the current log, then the previous container's log when it restarted
+              : > "$log"
+              kubectl -n shopkube logs "$pod" --tail=-1 >> "$log"
+              kubectl -n shopkube logs "$pod" --previous --tail=-1 >> "$log" 2>/dev/null || true
+              if [ ! -s "$log" ]; then
+                echo "::error title=log scan::$pod produced no log, nothing was scanned"
+                failed=1
+                continue
+              fi
+              # known values, then the shape of a JWT or an Authorization header
+              if found -F -f "$scan" || found -E 'eyJ[A-Za-z0-9_-]{10,}|[Bb]earer [A-Za-z0-9._-]{10,}'; then
+                echo "::error title=log scan::$pod logged a token, credential or user name (SEC-7)"
+                failed=1
+              else
+                echo "ok: $pod log is clean ($(wc -l < "$log") lines)"
+              fi
+            done
           done
           exit $failed
       - name: Diagnostics on failure
@@ -254,9 +279,8 @@ jobs:
         run: |
           kubectl -n shopkube get pods -o wide || true
           kubectl -n shopkube describe pods || true
-          for d in redis product-service cart-service order-service auth-service frontend; do
-            echo "=== $d ==="; kubectl -n shopkube logs deploy/$d --tail=100 || true
-          done
+          kubectl -n shopkube get events --sort-by=.lastTimestamp || true
+          # No log dump: the logs may hold what the scan step looks for (SEC-7, SEC-8). Read them from the cluster.
 
   # 4. On main only: publish images to GitHub Container Registry
   publish-images:
