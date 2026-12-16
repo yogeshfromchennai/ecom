@@ -48,7 +48,7 @@ Files: `.sdlc/plans/REQ-002.json`. Agent: dev-test-writer for test tasks, else d
 |T19: CVE record|devops S|T4,T6,T8|
 
 ## 4. Dependencies and sequencing
-- Work items: REQ-001 merged (`blocked_by` recorded). REQ-003 merges with this (Q1(b)); REQ-004 waits for this. Neither recorded as a dependency (deadlock, cycle).
+- Work items: REQ-001 merged (`blocked_by` recorded). REQ-002 merges alone (Q1(a)); REQ-003 follows and REQ-004 waits for this. Neither recorded as a dependency (deadlock, cycle).
 - External: NVD API key and a person for the CVE scan; a person for Secrets, deploy, purge, UAT, TEST-1.
 - Waves: T1-T3; T4, T6, T8, T11-T13, T15, T17; T5, T7, T9, T16, T19; T10; T14, T18.
 - Critical path (5): T2, T8, T9, T10, T14.
@@ -66,8 +66,8 @@ flowchart LR
 - Likeliest retries: T4, T6, T8 (may exceed 300 lines), T10, T14.
 
 ## 6. Plan risks
-- Q1 unanswered; (b) assumed: confirm at this gate.
-- `auto_merge: true` contradicts "Hold the PR": a human sets it `false`, keeps the PR draft.
+- Q1 decided (a): merge alone; UI cart, checkout and orders are broken on `main` until REQ-003 (RK-1 accepted).
+- `auto_merge: true` stays; no PR hold.
 - `k8s/check-manifest.ps1` fails today (by reading): no `JWT_SECRET` in cart, order. T11 fixes.
 - Auth `BuildWiringTest` requires matching Dockerfile lines (T11).
 - REQ-004 is in development on the same files; hold its coder.

@@ -100,3 +100,17 @@ components:
     commands: {install: npm install --no-audit --no-fund, build: npx ng build --configuration production,
       typecheck: npx tsc --noEmit -p tsconfig.app.json, audit: npm audit --audit-level=high --omit=dev,
       run: npm run start}
+# Bounded Development loop (sdlc loop): one task at a time, checked and reviewed before it is merged.
+# Also needs SDLC_LOOP_TRUSTED_CHECKS=1, which a person sets when starting the dashboard.
+autonomous_loop:
+  enabled: false
+  engine: {primary: claude, reviewer: claude}
+  limits:
+    max_attempts: 3
+    max_iterations: 12
+    max_run_minutes: 240
+    max_task_minutes: 45
+    timeout_seconds: 600
+    max_replans: 1
+    max_identical_failures: 2
+    max_pr_rounds: 2
