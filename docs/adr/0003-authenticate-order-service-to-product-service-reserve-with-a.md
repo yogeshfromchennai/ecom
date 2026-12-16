@@ -43,3 +43,11 @@ We will authenticate order-service to product-service's reserve endpoint with a 
 - Harder: one more operator-created Secret (a `deploy.ps1` check, a throwaway value in CI, a runbook entry). Rotating it needs both pods restarted.
 - Residual: anyone who can read Secrets in namespace `shopkube`, or sniff in-cluster plain HTTP, can reserve. Accepted for the local demo (no TLS, see spec section 6).
 - Follow-up: move to Option 2 or 3 (or mTLS) when TLS or more service-to-service calls arrive; revisit together with ADR-0001's RS256 follow-up.
+
+Found in the build (2026-12-16, REQ-002; decision unchanged):
+- product-service ignores `X-Service-Token` when an `Authorization` header is present. A bad JWT with the right credential gets 401; a valid user JWT gets 403. order-service sends only `X-Service-Token` on reserve (`OrderFlowTest` asserts no `Authorization` there).
+- A credential mismatch between order and product is invisible to the probes: every checkout gets 502 `reservation failed` (outcome `service_credential_rejected`) while pods stay Ready. Runbook R6 (`docs/runbooks/cart-order-jwt.md`) is the first check.
+- Restarting only one of the two pods after a rotation produces that same 502 state. Both pods must restart together.
+- Order maps a reserve 401 or 403 to 502, never to 401, so a shopper cannot tell a credential fault from a stock fault except by the log (AC-13).
+- The credential is compared as SHA-256 digests with `MessageDigest.isEqual`, so the check does not leak its length or content through timing.
+- `frontend/nginx.conf` and the dev proxy `frontend/proxy.conf.js` both strip the header on `/api/products`. A change to one must be made in both.

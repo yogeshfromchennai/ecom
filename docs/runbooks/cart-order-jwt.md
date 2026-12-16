@@ -89,6 +89,8 @@ Delete it (`kubectl -n shopkube delete secret <name>`), create it again, then re
 
 No alert manager: check by hand. Logs are JSON with `event`, `outcome` and `requestId`; order forwards `requestId`, so one id follows a checkout. Logs never hold tokens, keys or raw usernames. Read them with `kubectl -n shopkube logs deploy/<name> --since=15m`.
 
+Each request writes one route line with method, route pattern and status, never the path (the success metric, REL-3). Its `event` is `request` in cart-service and `route` in order and product: grep `"request"` for cart and `"route"` for the others.
+
 | ID | Symptom (event) | Alert threshold |
 | --- | --- | --- |
 | R6 | Every checkout 502 (`service_credential_rejected`) | any |

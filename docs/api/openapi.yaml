@@ -8,7 +8,7 @@ info:
     Clients call nginx at `/api/...`; nginx strips `/api` and the service serves the rest.
     Every error body is `{"error": "<message>"}`: fixed text, never echoing input, no error codes.
     Cart and order calls need `Authorization: Bearer <token>` from `/auth/login`; the user comes from the token only.
-    The old `/cart/{user}...` and `/orders/{user}...` routes are removed: a request to them gives 404 `Not found` (AC-6).
+    The old `/cart/{user}...` and `/orders/{user}...` routes are removed: with a token they give 404 `Not found`, without one 401 (AC-3, AC-6).
     This is a breaking, unversioned change (REQ-002 api.md).
     Known differences from the design are listed in `docs/api/README.md`.
 servers:
@@ -396,7 +396,7 @@ paths:
       operationId: reserveStock
       summary: Reserve stock (service to service)
       description: |
-        Called by order-service only, with `X-Service-Token`. Not routed for browsers.
+        Called by order-service only, with `X-Service-Token`. nginx forwards `/api/products/{id}/reserve` but removes `X-Service-Token` (SEC-6), so a browser gets 401 (no token) or 403 (user token).
         If an `Authorization` header is present, `X-Service-Token` is ignored: an invalid JWT gives 401, a valid user JWT gives 403.
         Without `Authorization`, a correct token is accepted and any other gives 401.
       security:

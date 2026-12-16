@@ -34,3 +34,9 @@ We will put a copy of the ADR-0001 verification rules in each resource service (
 - Easier: no build or image change; each service can be reviewed and tested on its own.
 - Harder: changing a rule means changing four modules and the shared test table. Reviewers check that every copy matches `JwtConfig`.
 - Follow-up: move to Option 2 (or to RS256 with JWKS per ADR-0001) when a fifth verifier arrives or the rules change. ADR-0001's trigger, "the key reaches more than three services", is met by REQ-002 (auth, cart, order, product).
+
+Found in the build (2026-12-16, REQ-002; decision unchanged):
+- Each resource module copies more than the decoder: `security/` (decoder, key rules, chain, JSON errors), `audit/` (JSON lines, request id, route line) and the `TokenCases` test table. A drift in any of them shows in logs as well as in auth decisions.
+- Auth's `JwtConfig` is the reference. A rule change means editing auth and the three copies, then re-running the three `TokenCases` tables (cart, order, product); auth has no such table.
+- The copies are not identical by design: product-service also checks `RESERVE_SERVICE_TOKEN` (`ServiceTokenConfig`), and order-service adds the downstream clients. Reviewers must check the shared rules, not the whole file.
+- Plain copying did not need a build change: each Dockerfile still copies only its own module (Option 2 is not needed yet).
