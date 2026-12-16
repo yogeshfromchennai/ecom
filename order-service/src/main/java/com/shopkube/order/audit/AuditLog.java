@@ -2,6 +2,7 @@ package com.shopkube.order.audit;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.shopkube.order.Outcome;
 import java.time.Clock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,6 +50,37 @@ public class AuditLog {
         line.put("type", type);
         putRequestId(line);
         write(Level.ERROR, line);
+    }
+
+    /**
+     * The order was recorded but clearing the cart failed (AC-19, OPS-8). Only the order id and the downstream
+     * status (null for a timeout or refused connection) are written, never a token, body or exception message.
+     */
+    public void cartClearFailed(long orderId, Integer downstreamStatus) {
+        ObjectNode line = event("cart_clear_failed", "error");
+        line.put("orderId", orderId);
+        if (downstreamStatus != null) {
+            line.put("downstreamStatus", downstreamStatus);
+        }
+        putRequestId(line);
+        write(Level.WARN, line);
+    }
+
+    /**
+     * The result of one checkout attempt (OPS-8). Only the outcome word, the order id (null unless confirmed), the
+     * downstream status (null when there was none) and the duration are written; no username, token or message.
+     */
+    public void checkout(Outcome outcome, Long orderId, Integer downstreamStatus, long durationMs) {
+        ObjectNode line = event("checkout", outcome.logValue());
+        if (orderId != null) {
+            line.put("orderId", orderId);
+        }
+        if (downstreamStatus != null) {
+            line.put("downstreamStatus", downstreamStatus);
+        }
+        line.put("durationMs", durationMs);
+        putRequestId(line);
+        write(outcome == Outcome.CONFIRMED ? Level.INFO : Level.WARN, line);
     }
 
     /** The route log: method, matched route pattern (never the raw path) and status. */

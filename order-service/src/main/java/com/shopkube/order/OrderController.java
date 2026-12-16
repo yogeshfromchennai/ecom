@@ -7,56 +7,66 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
-import org.springframework.beans.factory.annotation.Qualifier;
+import com.shopkube.order.audit.AuditLog;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 /** Order service: checks out a cart (cart-service) and reserves stock (product-service). */
 @RestController
 @RequestMapping("/orders")
 public class OrderController {
 
-    public record CartItem(long productId, String name, String emoji, double price, int qty, double lineTotal) {}
-    public record Cart(String user, List<CartItem> items, double total) {}
-    public record Order(long orderId, String user, List<CartItem> items, double total,
-                        String status, String createdAt, String servedBy) {}
-
-    private final RestClient cart;
-    private final RestClient products;
+    private final CartClient cart;
+    private final ReservationClient reservations;
+    private final AuditLog audit;
     private final List<Order> orders = new CopyOnWriteArrayList<>();
     private final AtomicLong ids = new AtomicLong(1000);
 
-    public OrderController(@Qualifier("cartClient") RestClient cart,
-                           @Qualifier("productClient") RestClient products) {
+    public OrderController(CartClient cart, ReservationClient reservations, AuditLog audit) {
         this.cart = cart;
-        this.products = products;
+        this.reservations = reservations;
+        this.audit = audit;
     }
 
     @PostMapping("/{user}/checkout")
-    public ResponseEntity<?> checkout(@PathVariable String user) {
-        Cart c = cart.get().uri("/cart/{user}", user).retrieve().body(Cart.class);
-        if (c == null || c.items().isEmpty()) {
-            return ResponseEntity.badRequest().body(Map.of("error", "cart is empty"));
-        }
-        for (CartItem item : c.items()) {
-            try {
-                products.post().uri("/products/{id}/reserve", item.productId())
-                        .body(Map.of("qty", item.qty())).retrieve().toBodilessEntity();
-            } catch (HttpClientErrorException e) {
-                Map<?, ?> err = e.getResponseBodyAs(Map.class);
-                return ResponseEntity.status(e.getStatusCode())
-                        .body(Map.of("error", err != null ? err.get("error") : "reservation failed"));
+    public ResponseEntity<?> checkout(@PathVariable String user,
+            @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
+        long started = System.nanoTime();
+        try {
+            Cart c = cart.read(authorization);
+            for (CartItem item : c.items()) {
+                reservations.reserve(item.productId(), item.qty());
             }
+            Order order = new Order(ids.incrementAndGet(), user, c.items(), c.total(), "CONFIRMED",
+                    Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
+                    System.getenv().getOrDefault("HOSTNAME", "local"));
+            orders.add(order);
+            try {
+                cart.clear(authorization);
+            } catch (RestClientResponseException e) {
+                // the order stands (AC-19): log it, still answer 201
+                audit.cartClearFailed(order.orderId(), e.getStatusCode().value());
+            } catch (RestClientException e) {
+                audit.cartClearFailed(order.orderId(), null);
+            }
+            audit.checkout(Outcome.CONFIRMED, order.orderId(), null, elapsedMs(started));
+            return ResponseEntity.status(HttpStatus.CREATED).body(order);
+        } catch (CheckoutException e) {
+            audit.checkout(e.outcome(), null, e.downstreamStatus(), elapsedMs(started));
+            ResponseEntity.BodyBuilder response = ResponseEntity.status(e.status());
+            if (e.status() == HttpStatus.UNAUTHORIZED) {
+                response.header(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+            }
+            return response.body(Map.of("error", e.getMessage()));
         }
-        Order order = new Order(ids.incrementAndGet(), user, c.items(), c.total(), "CONFIRMED",
-                Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
-                System.getenv().getOrDefault("HOSTNAME", "local"));
-        orders.add(order);
-        cart.delete().uri("/cart/{user}", user).retrieve().toBodilessEntity();
-        return ResponseEntity.status(HttpStatus.CREATED).body(order);
+    }
+
+    private static long elapsedMs(long startedNanos) {
+        return (System.nanoTime() - startedNanos) / 1_000_000;
     }
 
     @GetMapping("/{user}")
