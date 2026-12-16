@@ -118,7 +118,7 @@ Delete the Secret, create it again (above), then restart its readers. Running po
 
 | Changed | Restart | Effect |
 | --- | --- | --- |
-| `JWT_SECRET` | `kubectl -n shopkube rollout restart deploy/auth-service` | All tokens become invalid; `usernameHash` in logs changes |
+| `JWT_SECRET` | `kubectl -n shopkube rollout restart deploy/auth-service deploy/cart-service deploy/order-service deploy/product-service` | All tokens become invalid; `usernameHash` in logs changes. Cart, order and product read it too |
 | `REDIS_PASSWORD` | `kubectl -n shopkube rollout restart deploy/redis deploy/auth-service deploy/cart-service` | Short outage; data stays |
 | `ADMIN_*` | `kubectl -n shopkube rollout restart deploy/auth-service` | An existing user is never overwritten, so a new `ADMIN_PASSWORD` has no effect until you delete the user (below) |
 
