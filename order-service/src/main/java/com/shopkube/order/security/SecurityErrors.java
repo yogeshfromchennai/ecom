@@ -1,0 +1,46 @@
+package com.shopkube.order.security;
+
+import com.shopkube.order.ApiExceptionHandler;
+import com.shopkube.order.audit.AuditLog;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.web.AuthenticationEntryPoint;
+import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.stereotype.Component;
+
+/**
+ * The JSON 401 and 403 of api.md. Neither names a cause: the reason goes to the audit log only (OPS-7, SEC-7).
+ */
+@Component
+public class SecurityErrors implements AuthenticationEntryPoint, AccessDeniedHandler {
+
+    static final String NO_CREDENTIALS = "no_credentials";
+    static final String BAD_TOKEN = "bad_token";
+
+    private final AuditLog audit;
+
+    public SecurityErrors(AuditLog audit) {
+        this.audit = audit;
+    }
+
+    /** No credential, or a bearer token that failed verification. */
+    @Override
+    public void commence(HttpServletRequest request, HttpServletResponse response, AuthenticationException e)
+            throws IOException {
+        audit.authRejected(e instanceof OAuth2AuthenticationException ? BAD_TOKEN : NO_CREDENTIALS);
+        response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+        ApiExceptionHandler.write(response, HttpStatus.UNAUTHORIZED, ApiExceptionHandler.UNAUTHORIZED);
+    }
+
+    @Override
+    public void handle(HttpServletRequest request, HttpServletResponse response, AccessDeniedException e)
+            throws IOException {
+        ApiExceptionHandler.write(response, HttpStatus.FORBIDDEN, ApiExceptionHandler.FORBIDDEN);
+    }
+}

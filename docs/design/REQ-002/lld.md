@@ -38,8 +38,8 @@ ServiceTokenFilter(String expected); // product, OncePerRequestFilter
 // audit: each module has only what it uses
 void authRejected(String reason);  void startupRefused(String setting);
 void reserveDenied(String username);
-void checkout(String username, Outcome o, Long orderId, Integer downstreamStatus, long durationMs);
-void cartClearFailed(String username, long orderId, Integer downstreamStatus);
+void checkout(Outcome o, Long orderId, Integer downstreamStatus, long durationMs);  // no username (SEC-7)
+void cartClearFailed(long orderId, Integer downstreamStatus);
 
 // cart (Jwt is @AuthenticationPrincipal)
 Cart get(Jwt jwt);
@@ -153,7 +153,7 @@ Type mismatch is no `ErrorResponse`: handle explicitly.
 - Test levels: unit (`SecretRules`, client error mapping); `@SpringBootTest` + MockMvc with real chain and decoder; CI e2e (OPS-6).
 - Seams and fixtures, per module:
   - Auth's `TestKeys`, `TestTokens`, `LogCapture`; real tokens, not `jwt()` post-processors.
-  - `StubServer` (JDK `HttpServer`) for downstreams: records requests; scripts status, body, delay. `downstream.timeout=200ms`.
+  - `StubServer` (JDK `HttpServer`) for downstreams: records requests; scripts status, body, delay. `downstream.timeout=1s`.
   - Cart: `@MockBean StringRedisTemplate` with map-backed `HashOperations`.
   - `@DirtiesContext` per method in order and product.
   - Secrets via `@SpringBootTest(properties=...)`; a test `application.properties` would shadow the main one.
