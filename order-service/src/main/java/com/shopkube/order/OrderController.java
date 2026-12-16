@@ -35,6 +35,7 @@ public class OrderController {
     @PostMapping("/{user}/checkout")
     public ResponseEntity<?> checkout(@PathVariable String user,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
+        long started = System.nanoTime();
         try {
             Cart c = cart.read(authorization);
             for (CartItem item : c.items()) {
@@ -52,14 +53,20 @@ public class OrderController {
             } catch (RestClientException e) {
                 audit.cartClearFailed(order.orderId(), null);
             }
+            audit.checkout(Outcome.CONFIRMED, order.orderId(), null, elapsedMs(started));
             return ResponseEntity.status(HttpStatus.CREATED).body(order);
         } catch (CheckoutException e) {
+            audit.checkout(e.outcome(), null, e.downstreamStatus(), elapsedMs(started));
             ResponseEntity.BodyBuilder response = ResponseEntity.status(e.status());
             if (e.status() == HttpStatus.UNAUTHORIZED) {
                 response.header(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
             }
             return response.body(Map.of("error", e.getMessage()));
         }
+    }
+
+    private static long elapsedMs(long startedNanos) {
+        return (System.nanoTime() - startedNanos) / 1_000_000;
     }
 
     @GetMapping("/{user}")

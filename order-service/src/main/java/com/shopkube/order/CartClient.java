@@ -47,10 +47,17 @@ public class CartClient {
         return body;
     }
 
-    /** Clears the shopper's cart. Throws a {@link RestClientException} on any failure; the caller only logs it. */
+    /**
+     * Clears the shopper's cart. Throws a {@link RestClientException} on any failure, including a redirect or 304
+     * (anything but 2xx), so the cart is never silently left behind; the caller only logs it (AC-19).
+     */
     public void clear(String authorization) {
-        cart.delete().uri("/cart/me").header(HttpHeaders.AUTHORIZATION, authorization)
+        ResponseEntity<Void> response = cart.delete().uri("/cart/me").header(HttpHeaders.AUTHORIZATION, authorization)
                 .retrieve().toBodilessEntity();
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            throw new RestClientResponseException("cart clear failed", response.getStatusCode(),
+                    "cart clear failed", null, null, null);
+        }
     }
 
     private static CheckoutException failure(HttpStatusCode downstream) {

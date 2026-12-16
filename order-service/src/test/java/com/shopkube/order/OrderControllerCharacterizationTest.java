@@ -1,40 +1,39 @@
 package com.shopkube.order;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.client.ExpectedCount.never;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shopkube.order.audit.AuditLog;
+import com.shopkube.order.security.ServiceCredentialConfig;
 import com.shopkube.order.support.LogCapture;
+import com.shopkube.order.support.TestKeys;
 import java.io.IOException;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
-import org.springframework.test.web.client.ResponseCreator;
-import com.shopkube.order.security.ServiceCredentialConfig;
-import com.shopkube.order.support.TestKeys;
-import java.time.Clock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.test.web.client.ResponseCreator;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.client.RestClient;
@@ -119,7 +118,7 @@ class OrderControllerCharacterizationTest {
     // AC-13: product-service rejects order-service's own credential: 502, not the shopper's 401
     @Test
     void rejectedServiceCredentialIs502ReservationFailedAndKeepsCart() throws Exception {
-        stubCart("alice", CART_JSON);
+        stubCart(CART_JSON);
         cartServer.expect(never(), requestTo(CART + "/cart/me")).andExpect(method(HttpMethod.DELETE));
         expectReserve(1, withStatus(HttpStatus.UNAUTHORIZED));
 
@@ -134,7 +133,7 @@ class OrderControllerCharacterizationTest {
     // AC-18: reserve failure is 502 and the loop stops at the first failure
     @Test
     void reserveServerErrorIs502AndStopsAtTheFirstItem() throws Exception {
-        stubCart("alice", CART_JSON);
+        stubCart(CART_JSON);
         expectReserve(1, withStatus(HttpStatus.INTERNAL_SERVER_ERROR)); // product 2 is never called
 
         mvc.perform(post("/orders/alice/checkout").header("Authorization", AUTH))
@@ -148,7 +147,7 @@ class OrderControllerCharacterizationTest {
     // AC-19: the order stands when clearing the cart is rejected; the failure is logged without any token
     @Test
     void cartClearRejectedStillReturns201AndLogsTheFailure() throws Exception {
-        stubCart("alice", CART_JSON);
+        stubCart(CART_JSON);
         expectReserve(1, withSuccess());
         expectReserve(2, withSuccess());
         cartServer.expect(requestTo(CART + "/cart/me")).andExpect(method(HttpMethod.DELETE))
@@ -170,7 +169,7 @@ class OrderControllerCharacterizationTest {
     // AC-19: a clear that times out or cannot connect has no downstream status
     @Test
     void cartClearUnreachableStillReturns201AndLogsWithoutStatus() throws Exception {
-        stubCart("alice", CART_JSON);
+        stubCart(CART_JSON);
         expectReserve(1, withSuccess());
         expectReserve(2, withSuccess());
         cartServer.expect(requestTo(CART + "/cart/me")).andExpect(method(HttpMethod.DELETE))
@@ -186,12 +185,122 @@ class OrderControllerCharacterizationTest {
         }
     }
 
+    // AC-19: a redirect or 304 on the clear is a failed clear too, not a silent success
+    @Test
+    void cartClearRedirectedStillReturns201AndLogsTheFailure() throws Exception {
+        stubCart(CART_JSON);
+        expectReserve(1, withSuccess());
+        expectReserve(2, withSuccess());
+        cartServer.expect(requestTo(CART + "/cart/me")).andExpect(method(HttpMethod.DELETE))
+                .andRespond(withStatus(HttpStatus.FOUND));
+
+        try (LogCapture logs = new LogCapture()) {
+            mvc.perform(post("/orders/alice/checkout").header("Authorization", AUTH))
+                    .andExpect(status().isCreated());
+
+            JsonNode line = clearFailedLine(logs);
+            assertThat(line.get("orderId").asLong()).isEqualTo(1001);
+            assertThat(line.get("downstreamStatus").asInt()).isEqualTo(302);
+        }
+    }
+
+    // OPS-8: the checkout event on success carries the order id and a duration, and no username or token
+    @Test
+    void confirmedCheckoutLogsOneCheckoutEvent() throws Exception {
+        stubCart(CART_JSON);
+        expectReserve(1, withSuccess());
+        expectReserve(2, withSuccess());
+        cartServer.expect(requestTo(CART + "/cart/me")).andExpect(method(HttpMethod.DELETE))
+                .andRespond(withSuccess());
+
+        try (LogCapture logs = new LogCapture()) {
+            mvc.perform(post("/orders/alice/checkout").header("Authorization", AUTH))
+                    .andExpect(status().isCreated());
+
+            JsonNode line = eventLine(logs, "checkout");
+            assertThat(line.get("outcome").asText()).isEqualTo("confirmed");
+            assertThat(line.get("orderId").asLong()).isEqualTo(1001);
+            assertThat(line.has("downstreamStatus")).isFalse();
+            assertThat(line.get("durationMs").asLong()).isNotNegative();
+            assertThat(LogCapture.text(logs.appEvents())).doesNotContain("test-token").doesNotContain("alice");
+        }
+    }
+
+    // OPS-8: a failed checkout logs its outcome and the downstream status, with no order id
+    @Test
+    void emptyCartLogsTheEmptyCartOutcome() throws Exception {
+        stubCart("{\"user\":\"alice\",\"items\":[],\"total\":0.0}");
+
+        assertFailureEvent("empty_cart", null);
+    }
+
+    @Test
+    void rejectedTokenLogsTheTokenRejectedOutcome() throws Exception {
+        cartServer.expect(requestTo(CART + "/cart/me")).andRespond(withStatus(HttpStatus.UNAUTHORIZED));
+
+        assertFailureEvent("token_rejected", 401);
+    }
+
+    @Test
+    void cartFailureLogsTheCartUnavailableOutcome() throws Exception {
+        cartServer.expect(requestTo(CART + "/cart/me")).andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertFailureEvent("cart_unavailable", 500);
+    }
+
+    @Test
+    void insufficientStockLogsTheInsufficientStockOutcome() throws Exception {
+        stubCart(CART_JSON);
+        expectReserve(1, withStatus(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
+                .body("{\"error\":\"only 1 left of Pen\"}"));
+
+        assertFailureEvent("insufficient_stock", 409);
+    }
+
+    @Test
+    void reserveFailureLogsTheReservationFailedOutcome() throws Exception {
+        stubCart(CART_JSON);
+        expectReserve(1, withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertFailureEvent("reservation_failed", 500);
+    }
+
+    @Test
+    void rejectedServiceCredentialLogsItsOwnOutcome() throws Exception {
+        stubCart(CART_JSON);
+        expectReserve(1, withStatus(HttpStatus.UNAUTHORIZED));
+
+        assertFailureEvent("service_credential_rejected", 401);
+    }
+
+    private void assertFailureEvent(String outcome, Integer downstreamStatus) throws Exception {
+        try (LogCapture logs = new LogCapture()) {
+            mvc.perform(post("/orders/alice/checkout").header("Authorization", AUTH));
+
+            JsonNode line = eventLine(logs, "checkout");
+            assertThat(line.get("outcome").asText()).isEqualTo(outcome);
+            assertThat(line.has("orderId")).isFalse();
+            if (downstreamStatus == null) {
+                assertThat(line.has("downstreamStatus")).isFalse();
+            } else {
+                assertThat(line.get("downstreamStatus").asInt()).isEqualTo(downstreamStatus);
+            }
+            assertThat(line.get("durationMs").asLong()).isNotNegative();
+            assertThat(LogCapture.text(logs.appEvents())).doesNotContain("test-token").doesNotContain("alice");
+        }
+    }
+
     private static JsonNode clearFailedLine(LogCapture logs) throws Exception {
+        return eventLine(logs, "cart_clear_failed");
+    }
+
+    /** The one JSON log line with the given {@code event}; fails if there is none or more than one. */
+    private static JsonNode eventLine(LogCapture logs, String event) throws Exception {
         List<JsonNode> lines = new ArrayList<>();
         for (ILoggingEvent e : logs.appEvents()) {
             if (e.getFormattedMessage().startsWith("{")) {
                 JsonNode line = new ObjectMapper().readTree(e.getFormattedMessage());
-                if ("cart_clear_failed".equals(line.path("event").asText())) {
+                if (event.equals(line.path("event").asText())) {
                     lines.add(line);
                 }
             }
@@ -201,7 +310,7 @@ class OrderControllerCharacterizationTest {
     }
 
     // the cart is now read for the token's owner: GET /cart/me
-    private void stubCart(String user, String json) {
+    private void stubCart(String json) {
         cartServer.expect(requestTo(CART + "/cart/me")).andExpect(method(HttpMethod.GET))
                 .andExpect(header("Authorization", AUTH))
                 .andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
@@ -210,7 +319,7 @@ class OrderControllerCharacterizationTest {
     // AC-7
     @Test
     void checkoutReservesStockCreatesOrderAndClearsCart() throws Exception {
-        stubCart("alice", CART_JSON);
+        stubCart(CART_JSON);
         productServer.expect(requestTo(PRODUCTS + "/products/1/reserve")).andExpect(method(HttpMethod.POST))
                 .andExpect(content().json("{\"qty\":2}")).andRespond(withSuccess());
         productServer.expect(requestTo(PRODUCTS + "/products/2/reserve")).andExpect(method(HttpMethod.POST))
@@ -234,7 +343,7 @@ class OrderControllerCharacterizationTest {
     // AC-9
     @Test
     void checkoutOfEmptyCartIsBadRequestAndReservesNothing() throws Exception {
-        stubCart("bob", "{\"user\":\"bob\",\"items\":[],\"total\":0.0}");
+        stubCart("{\"user\":\"bob\",\"items\":[],\"total\":0.0}");
 
         mvc.perform(post("/orders/bob/checkout").header("Authorization", AUTH)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("cart is empty"));
@@ -246,7 +355,7 @@ class OrderControllerCharacterizationTest {
     // AC-10
     @Test
     void checkoutPassesThroughReservationClientErrorAndKeepsCart() throws Exception {
-        stubCart("alice", CART_JSON);
+        stubCart(CART_JSON);
         // the cart must not be cleared: any DELETE of the cart fails the request and the test
         cartServer.expect(never(), requestTo(CART + "/cart/me")).andExpect(method(HttpMethod.DELETE));
         productServer.expect(requestTo(PRODUCTS + "/products/1/reserve"))
@@ -278,7 +387,7 @@ class OrderControllerCharacterizationTest {
     private void checkoutAlice() throws Exception {
         cartServer.reset();
         productServer.reset();
-        stubCart("alice", CART_JSON);
+        stubCart(CART_JSON);
         productServer.expect(requestTo(PRODUCTS + "/products/1/reserve")).andRespond(withSuccess());
         productServer.expect(requestTo(PRODUCTS + "/products/2/reserve")).andRespond(withSuccess());
         cartServer.expect(requestTo(CART + "/cart/me")).andExpect(method(HttpMethod.DELETE))

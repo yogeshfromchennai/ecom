@@ -2,28 +2,34 @@ package com.shopkube.order;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.shopkube.order.audit.AuditLog;
 import com.shopkube.order.security.ServiceCredentialConfig;
 import com.shopkube.order.support.StubServer;
 import com.shopkube.order.support.TestKeys;
+import java.lang.reflect.Method;
 import java.time.Clock;
 import java.time.Duration;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 /**
  * CartClient and ReservationClient against a real local server, through the clients the application builds
  * (1 s timeout here, so a slow runner does not turn a response test into a timeout; the default is pinned by
- * {@link #defaultTimeoutIsTwoSeconds}):REQ-002 AC-13, AC-14, AC-18, OPS-10, SEC-5, SEC-7.
+ * {@link #defaultTimeoutIsTwoSeconds}): REQ-002 AC-13, AC-14, AC-18, OPS-10, SEC-5, SEC-7.
  */
 class DownstreamClientsTest {
 
-    private static final String AUTH = "Bearer shopper-token";
+    private static final long RESEND_WINDOW_MS = 500;
+    private static final String AUTH ="Bearer shopper-token";
     private static final String CART_JSON = """
             {"user":"alice","items":[
               {"productId":1,"name":"Pen","emoji":"x","price":2.5,"qty":2,"lineTotal":5.0}],
@@ -53,17 +59,16 @@ class DownstreamClientsTest {
         MDC.clear();
     }
 
-    private static CheckoutException thrownBy(Runnable call) {
-        return (CheckoutException) catchThrowable(call);
+    private static CheckoutException thrownBy(ThrowingCallable call) {
+        Throwable thrown = catchThrowable(call);
+        assertThat(thrown).isInstanceOf(CheckoutException.class);
+        return (CheckoutException) thrown;
     }
 
-    private static Throwable catchThrowable(Runnable call) {
-        try {
-            call.run();
-        } catch (Throwable t) {
-            return t;
-        }
-        throw new AssertionError("expected an exception");
+    /** The call has already failed at the timeout; wait for the window in which a (wrong) resend would arrive. */
+    private static void assertSentOnce(StubServer stub) throws InterruptedException {
+        Thread.sleep(RESEND_WINDOW_MS);
+        assertThat(stub.received()).hasSize(1);
     }
 
     private static void assertFailure(CheckoutException e, Outcome outcome, HttpStatus status, String message,
@@ -157,12 +162,12 @@ class DownstreamClientsTest {
 
     // AC-18
     @Test
-    void cartSlowerThanTheTimeoutIs502WithoutADownstreamStatus() {
+    void cartSlowerThanTheTimeoutIs502WithoutADownstreamStatusAndIsNotRetried() throws Exception {
         cartStub.respond(200, CART_JSON).delay(3000);
 
         assertFailure(thrownBy(() -> cart.read(AUTH)), Outcome.CART_UNAVAILABLE, HttpStatus.BAD_GATEWAY,
                 "cart unavailable", null);
-        assertThat(cartStub.received()).hasSize(1); // no retry
+        assertSentOnce(cartStub); // no retry
     }
 
     @Test
@@ -193,6 +198,15 @@ class DownstreamClientsTest {
         cartStub.respond(401, "");
 
         assertThatThrownBy(() -> cart.clear(AUTH)).isInstanceOf(RestClientException.class);
+    }
+
+    // AC-19: a redirect or 304 is not a cleared cart
+    @Test
+    void clearAnsweredWithARedirectIsARestClientExceptionWithItsStatus() {
+        cartStub.respond(302, "");
+
+        assertThatThrownBy(() -> cart.clear(AUTH)).isInstanceOf(RestClientResponseException.class)
+                .extracting(e -> ((RestClientResponseException) e).getStatusCode().value()).isEqualTo(302);
     }
 
     // ---- reserve
@@ -263,12 +277,11 @@ class DownstreamClientsTest {
 
     @Test
     void defaultTimeoutIsTwoSeconds() throws Exception {
-        java.util.Properties props = new java.util.Properties();
-        try (var in = new org.springframework.core.io.ClassPathResource("application.properties")
-                .getInputStream()) {
-            props.load(in);
+        for (String bean : new String[] {"cartRestClient", "productRestClient"}) {
+            Method method = OrderServiceApplication.class.getDeclaredMethod(bean, String.class, Duration.class);
+            Value timeout = method.getParameters()[1].getAnnotation(Value.class);
+            assertThat(timeout.value()).as(bean).isEqualTo("${downstream.timeout:2s}");
         }
-        assertThat(props.getProperty("downstream.timeout")).isEqualTo("2s");
     }
 
     // AC-18
@@ -294,8 +307,7 @@ class DownstreamClientsTest {
 
         assertFailure(thrownBy(() -> reservations.reserve(1, 2)), Outcome.RESERVATION_FAILED,
                 HttpStatus.BAD_GATEWAY, "reservation failed", null);
-        Thread.sleep(500); // time for a (wrong) resend to arrive
-        assertThat(productStub.received()).hasSize(1);
+        assertSentOnce(productStub);
     }
 
     @Test

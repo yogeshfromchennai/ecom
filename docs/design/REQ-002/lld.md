@@ -153,7 +153,7 @@ Type mismatch is no `ErrorResponse`: handle explicitly.
 - Test levels: unit (`SecretRules`, client error mapping); `@SpringBootTest` + MockMvc with real chain and decoder; CI e2e (OPS-6).
 - Seams and fixtures, per module:
   - Auth's `TestKeys`, `TestTokens`, `LogCapture`; real tokens, not `jwt()` post-processors.
-  - `StubServer` (JDK `HttpServer`) for downstreams: records requests; scripts status, body, delay. `downstream.timeout=200ms`.
+  - `StubServer` (JDK `HttpServer`) for downstreams: records requests; scripts status, body, delay. `downstream.timeout=1s`.
   - Cart: `@MockBean StringRedisTemplate` with map-backed `HashOperations`.
   - `@DirtiesContext` per method in order and product.
   - Secrets via `@SpringBootTest(properties=...)`; a test `application.properties` would shadow the main one.
