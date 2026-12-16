@@ -92,13 +92,13 @@ class AuditLogTest {
     void routeLogHasPatternNotPath() throws Exception {
         String token = "Bearer " + TestTokens.valid(MutableClock.START, "alice", List.of("CUSTOMER"));
         try (LogCapture logs = new LogCapture()) {
-            list(token, null);
+            mvc.perform(get("/orders/me").header("Authorization", token));
             mvc.perform(get("/cart/bob-secret-name"));
 
             List<JsonNode> lines = events(logs, "route");
             assertThat(lines).hasSize(2);
             assertThat(lines.get(0).get("method").asText()).isEqualTo("GET");
-            assertThat(lines.get(0).get("route").asText()).isEqualTo("/orders/{user}");
+            assertThat(lines.get(0).get("route").asText()).isEqualTo("/orders/me");
             assertThat(lines.get(0).get("status").asInt()).isEqualTo(200);
             assertThat(lines.get(1).get("route").asText()).isEqualTo("unmatched");
             assertThat(lines.get(1).get("status").asInt()).isEqualTo(401);

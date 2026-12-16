@@ -38,8 +38,8 @@ ServiceTokenFilter(String expected); // product, OncePerRequestFilter
 // audit: each module has only what it uses
 void authRejected(String reason);  void startupRefused(String setting);
 void reserveDenied(String username);
-void checkout(String username, Outcome o, Long orderId, Integer downstreamStatus, long durationMs);
-void cartClearFailed(String username, long orderId, Integer downstreamStatus);
+void checkout(Outcome o, Long orderId, Integer downstreamStatus, long durationMs);  // no username (SEC-7)
+void cartClearFailed(long orderId, Integer downstreamStatus);
 
 // cart (Jwt is @AuthenticationPrincipal)
 Cart get(Jwt jwt);

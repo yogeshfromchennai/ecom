@@ -22,7 +22,7 @@ class TokenCasesTest extends SecuritySpringTestBase {
     @ParameterizedTest(name = "{0}")
     @MethodSource("cases")
     void listWithToken(TokenCases.Case c) throws Exception {
-        var result = mvc.perform(get("/orders/alice").header("Authorization", "Bearer " + c.token()));
+        var result = mvc.perform(get("/orders/me").header("Authorization", "Bearer " + c.token()));
 
         if (c.accepted()) {
             result.andExpect(status().isOk());
@@ -38,12 +38,12 @@ class TokenCasesTest extends SecuritySpringTestBase {
     void checkoutWithBadToken(TokenCases.Case c) throws Exception {
         if (c.accepted()) {
             // Past the security chain: whatever checkout does downstream, it is not a 401.
-            int status = mvc.perform(post("/orders/alice/checkout").header("Authorization", "Bearer " + c.token()))
+            int status = mvc.perform(post("/orders/me/checkout").header("Authorization", "Bearer " + c.token()))
                     .andReturn().getResponse().getStatus();
             org.assertj.core.api.Assertions.assertThat(status).isNotEqualTo(401);
             return;
         }
-        expectError(mvc.perform(post("/orders/alice/checkout").header("Authorization", "Bearer " + c.token())),
+        expectError(mvc.perform(post("/orders/me/checkout").header("Authorization", "Bearer " + c.token())),
                 401, "Unauthorized");
     }
 }
