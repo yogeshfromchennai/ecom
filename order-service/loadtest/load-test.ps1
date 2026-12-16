@@ -8,11 +8,13 @@
     2. Setup: register -UserCount throwaway users and log each in for a token (auth-service).
     3. Warm-up: a short cart run whose figures are discarded.
     4. Cart: -CartRate req/s for -CartSeconds, spread over the users (GET, add item, remove item through
-       /cart/me); p95 under 300 ms and no 5xx.
-    5. Checkout: -CheckoutRounds rounds. Each round adds one unit of -ProductId to every user's cart (not timed),
-       then every user checks out once at -CheckoutRate req/s; p95 under 1000 ms and no 5xx.
-       Defaults give 20 users x 8 rounds = 160 one-unit checkouts, which needs stock for 160 units (the
-       test plan assumes fresh product-service data: stock 163).
+       /cart/me); p95 under 300 ms and every request succeeds.
+    5. Checkout: -CheckoutRounds rounds. Each round adds one unit of a product to every user's cart (not timed),
+       then every user checks out once at -CheckoutRate req/s; p95 under 1000 ms and every request succeeds.
+       Defaults give 20 users x 8 rounds = 160 one-unit checkouts. No single seeded product has that stock
+       (fresh product-service: ids 1-6 hold 25, 12, 8, 40, 60 and 18 = 163 units in all), so the units are
+       spread over the products by their real stock, read from GET /products. Before anything is created, a
+       stock pre-flight exits 2 when the products used hold fewer units than planned (reset: see below).
 
   Run it by hand against a local or minikube instance, never in CI and never against production.
   By default only loopback addresses are accepted.
@@ -22,14 +24,19 @@
       kubectl --context minikube -n shopkube port-forward svc/auth-service 8081:8080
       kubectl --context minikube -n shopkube port-forward svc/cart-service 8082:8080
       kubectl --context minikube -n shopkube port-forward svc/order-service 8083:8080
+      kubectl --context minikube -n shopkube port-forward svc/product-service 8084:8080
   Requests are sent from this machine, so the figures are client-side and include the port-forward.
+  The private-address check resolves each host name once; HttpClient resolves it again on each connection, so
+  use IP addresses or localhost when it matters.
 
   Credentials: the password of the throwaway users comes from LOADTEST_PASSWORD, else a random one for this run.
   It is never printed. Tokens are held in memory only and never printed or written.
 
   Every run creates users named lt-<run id>-*, and the API cannot delete them. Checkouts create orders and
   reduce product stock; redeploy or reset product-service and clear the users on minikube afterwards:
-      kubectl --context minikube -n shopkube exec deploy/redis -- sh -c 'redis-cli --scan --pattern "auth:user:lt-*" | xargs -r redis-cli del'
+      kubectl --context minikube -n shopkube exec deploy/redis -- sh -c 'redis-cli --scan --pattern auth:user:lt-* | xargs -r redis-cli del'
+  (no inner double quotes: Windows PowerShell 5.1 drops them). Check it worked: this should print nothing:
+      kubectl --context minikube -n shopkube exec deploy/redis -- redis-cli --scan --pattern auth:user:lt-*
 
   Exit code: 0 all targets met, 1 a target was missed, 2 the test could not run.
 
@@ -46,8 +53,11 @@
   Password for the throwaway users (8-72 characters, a letter and a digit). Default: LOADTEST_PASSWORD. Prefer the
   environment variable: a value given on the command line shows in the process list and shell history.
 
-.PARAMETER ProductId
-  Product to put in the carts. Default 1; it must exist and have enough stock.
+.PARAMETER ProductUrl
+  URL in front of /products. Default: LOADTEST_PRODUCT_URL, else http://localhost:8084.
+
+.PARAMETER ProductIds
+  Restrict the checkouts to these product ids. Default: every product with stock.
 
 .PARAMETER AllowNonLocalHost
   Accept URLs that are not loopback addresses, as long as they resolve only to private IPv4 addresses
@@ -66,7 +76,8 @@ param(
     [string]$CartUrl = $(if ($env:LOADTEST_CART_URL) { $env:LOADTEST_CART_URL } else { 'http://localhost:8082' }),
     [string]$OrderUrl = $(if ($env:LOADTEST_ORDER_URL) { $env:LOADTEST_ORDER_URL } else { 'http://localhost:8083' }),
     [string]$Password = $env:LOADTEST_PASSWORD,
-    [ValidateRange(1, 1000)][int]$ProductId = 1,
+    [string]$ProductUrl = $(if ($env:LOADTEST_PRODUCT_URL) { $env:LOADTEST_PRODUCT_URL } else { 'http://localhost:8084' }),
+    [int[]]$ProductIds = @(),
     [ValidateRange(1, 200)][int]$UserCount = 20,
     [ValidateRange(1, 100)][int]$CartRate = 10,
     [ValidateRange(1, 1800)][int]$CartSeconds = 300,
@@ -113,6 +124,7 @@ function Test-Target([string]$Name, [string]$Url) {
 Test-Target 'AuthUrl' $AuthUrl
 Test-Target 'CartUrl' $CartUrl
 Test-Target 'OrderUrl' $OrderUrl
+Test-Target 'ProductUrl' $ProductUrl
 
 if (-not $Password) {
     $Password = 'Lt1-' + [Guid]::NewGuid().ToString('N')
@@ -232,12 +244,6 @@ if (-not ('ShopKube.CartLoadTest.Runner' -as [type])) {
         Add-Type -TypeDefinition $source
     }
 }
-if ($PSVersionTable.PSVersion.Major -lt 6) {
-    # Windows PowerShell allows 2 connections per host by default, which would queue requests and inflate latency.
-    [Net.ServicePointManager]::DefaultConnectionLimit = 512
-    [Net.ServicePointManager]::Expect100Continue = $false
-    [Net.ServicePointManager]::UseNagleAlgorithm = $false
-}
 
 $runner = [ShopKube.CartLoadTest.Runner]::new(30)
 $runId = [Guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -300,14 +306,14 @@ function Test-Latency($Calls, [string]$Name, [int]$TargetMillis) {
 
 # A cart request mix per user: add one unit, read twice, remove the product. All answer 200 with the cart.
 function New-CartMix([string[]]$Tokens, [int]$Count) {
-    $add = (@{ productId = $ProductId; qty = 1 } | ConvertTo-Json -Compress)
+    $add = (@{ productId = $cartProduct; qty = 1 } | ConvertTo-Json -Compress)
     return [ShopKube.CartLoadTest.Call[]]@(0..($Count - 1) | ForEach-Object {
             $token = $Tokens[[int][Math]::Floor($_ / 4) % $Tokens.Count]
             switch ($_ % 4) {
                 0 { New-CartCall 'cart-add' 'POST' '/cart/me/items' $add $token }
                 1 { New-CartCall 'cart-get' 'GET' '/cart/me' '' $token }
                 2 { New-CartCall 'cart-get' 'GET' '/cart/me' '' $token }
-                3 { New-CartCall 'cart-remove' 'DELETE' "/cart/me/items/$ProductId" '' $token }
+                3 { New-CartCall 'cart-remove' 'DELETE' "/cart/me/items/$cartProduct" '' $token }
             }
         })
 }
@@ -320,9 +326,36 @@ function Get-Tokens([string[]]$Names) {
     return [string[]]@($calls | ForEach-Object { ($_.Body | ConvertFrom-Json).token })
 }
 
+# --- 0. Stock pre-flight -----------------------------------------------------------------------------------------
+
+Write-Host "Targets: auth $AuthUrl, cart $CartUrl, order $OrderUrl, product $ProductUrl; run id $runId"
+$units = $UserCount * $CheckoutRounds
+$listing = New-Call 'products' 'GET' ($ProductUrl.TrimEnd('/') + '/products') '' ''
+$catalog = @(Invoke-Once $listing 200)
+$stock = [ordered]@{}
+foreach ($product in $catalog) {
+    if ($ProductIds.Count -gt 0 -and $ProductIds -notcontains [int]$product.id) { continue }
+    # String keys: an ordered dictionary treats an integer key as a position.
+    if ([int]$product.stock -gt 0) { $stock["$($product.id)"] = [int]$product.stock }
+}
+$available = 0
+foreach ($id in $stock.Keys) { $available += $stock[$id] }
+if ($available -lt $units) {
+    Stop-Run ("Not enough stock: $units one-unit checkouts are planned but the products used have $available units " +
+        '(product-service starts with 25+12+8+40+60+18 = 163 across its six products). Redeploy product-service to ' +
+        'reset stock, or lower -UserCount or -CheckoutRounds. Nothing was created.')
+}
+# One product per checkout unit, filled product by product up to each one's real stock. Unit k of a round
+# is for user k; round r starts at (r - 1) * UserCount.
+$plan = New-Object System.Collections.Generic.List[int]
+foreach ($id in $stock.Keys) {
+    for ($n = 0; $n -lt $stock[$id] -and $plan.Count -lt $units; $n++) { $plan.Add([int]$id) }
+}
+$cartProduct = $plan[0]
+Write-Host ("Stock: $available units available, $units planned, spread over products " + (($plan | Select-Object -Unique) -join ', '))
+
 # --- 1. Smoke ----------------------------------------------------------------------------------------------------
 
-Write-Host "Targets: auth $AuthUrl, cart $CartUrl, order $OrderUrl; run id $runId"
 Write-Host 'Smoke: register, login, cart'
 $probe = "lt-$runId-probe"
 $null = Invoke-Once (New-CredentialCall 'register' $probe) 201
@@ -367,19 +400,21 @@ Test-Status $clear 200 'cart clear'
 
 # Fresh tokens: the cart phase can take long enough for the first ones to get close to expiry.
 $tokens = Get-Tokens $users
-$units = $UserCount * $CheckoutRounds
-Write-Host "Checkout: $units one-unit checkouts of product $ProductId, $CheckoutRate req/s ($CheckoutRounds rounds)"
-$addOne = (@{ productId = $ProductId; qty = 1 } | ConvertTo-Json -Compress)
+Write-Host "Checkout: $units one-unit checkouts, $CheckoutRate req/s ($CheckoutRounds rounds)"
 $checkouts = New-Object System.Collections.Generic.List[ShopKube.CartLoadTest.Call]
 for ($round = 1; $round -le $CheckoutRounds; $round++) {
-    $adds = [ShopKube.CartLoadTest.Call[]]@($tokens | ForEach-Object { New-CartCall 'cart-add' 'POST' '/cart/me/items' $addOne $_ })
+    $offset = ($round - 1) * $UserCount
+    $adds = [ShopKube.CartLoadTest.Call[]]@(0..($UserCount - 1) | ForEach-Object {
+            $addOne = (@{ productId = $plan[$offset + $_]; qty = 1 } | ConvertTo-Json -Compress)
+            New-CartCall 'cart-add' 'POST' '/cart/me/items' $addOne $tokens[$_]
+        })
     $runner.Concurrently($adds, 4)
     Test-Status $adds 200 "checkout setup, round $round"
-    $round_calls = [ShopKube.CartLoadTest.Call[]]@($tokens | ForEach-Object {
+    $roundCalls = [ShopKube.CartLoadTest.Call[]]@($tokens | ForEach-Object {
             New-Call 'checkout' 'POST' ($OrderUrl.TrimEnd('/') + '/orders/me/checkout') '' $_
         })
-    $runner.AtRate($round_calls, $CheckoutRate)
-    $checkouts.AddRange($round_calls)
+    $runner.AtRate($roundCalls, $CheckoutRate)
+    $checkouts.AddRange($roundCalls)
     Write-Host "  round $round / $CheckoutRounds"
 }
 Test-Status $checkouts 201 'checkout'
