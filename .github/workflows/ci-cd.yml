@@ -182,6 +182,20 @@ jobs:
               echo "ok: old $old route, $method -> $got"
             done
           done
+          # the old sub-routes too, checkout by user name above all (AC-6)
+          old_probe() {
+            local method=$1 path=$2 body=${3:-} got
+            if [ -n "$body" ]; then
+              got=$(bearer "$token" | curl -sS -o /dev/null -w '%{http_code}' -X "$method" -H @- -H "$json" -d "$body" "$shop$path")
+            else
+              got=$(bearer "$token" | curl -sS -o /dev/null -w '%{http_code}' -X "$method" -H @- "$shop$path")
+            fi
+            [ "$got" = 404 ] || { echo "::error title=e2e failed::old route $method ${path%%/$other*}/<user>${path#*$other}: expected 404, got $got"; exit 1; }
+            echo "ok: old route $method ${path%%/$other*}/<user>${path#*$other} -> $got"
+          }
+          old_probe POST "/cart/$other/items" "$(item 1 1)"
+          old_probe DELETE "/cart/$other/items/1"
+          old_probe POST "/orders/$other/checkout"
           bearer "$token" | expect 200 '.items | length == 1' -H @- "$shop/cart/me"
           bearer "$other_token" | expect 200 '.items | map(.productId) == [2]' -H @- "$shop/cart/me"
 
@@ -209,6 +223,8 @@ jobs:
           # because nginx strips it. Stock stays 23.
           reserve_token=$(kubectl -n shopkube get secret service-credentials -o jsonpath='{.data.RESERVE_SERVICE_TOKEN}' | base64 -d)
           echo "::add-mask::$reserve_token"
+          # an empty value would put an empty line in the scan list, which matches every log line
+          [ -n "$reserve_token" ] || { echo "::error title=e2e failed::the service credential is empty"; exit 1; }
           printf '%s\n' "$reserve_token" >> "$scan"
           kubectl -n shopkube port-forward svc/product-service 8082:8080 >/dev/null 2>&1 &
           sleep 3
@@ -246,8 +262,8 @@ jobs:
             [ "$rc" -eq 0 ]
           }
           failed=0
-          # every pod of every service, the frontend gateway included (cart and frontend run two replicas)
-          for d in product-service cart-service order-service auth-service frontend; do
+          # every pod of every service, the frontend gateway and redis included (cart and frontend run two replicas)
+          for d in product-service cart-service order-service auth-service frontend redis; do
             pods=$(kubectl -n shopkube get pods -l "app=$d" -o jsonpath='{.items[*].metadata.name}')
             if [ -z "$pods" ]; then
               echo "::error title=log scan::$d has no pod, nothing was scanned"
@@ -274,6 +290,10 @@ jobs:
             done
           done
           exit $failed
+      # The value list holds test passwords, tokens and the service credential: remove it even when an earlier step failed.
+      - name: Remove scan files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/scan-values" "$RUNNER_TEMP/pod.log" "$RUNNER_TEMP/auth-response.json"
       - name: Diagnostics on failure
         if: failure()
         run: |
