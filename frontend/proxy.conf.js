@@ -1,6 +1,5 @@
 // Dev-server proxy (npm start). Mirrors the routes in nginx.conf.
-// Local ports: product 8081, cart 8082, order 8083. /api/auth is not proxied
-// (call auth-service on port 8084 directly, see README.md).
+// Local ports: product 8081, cart 8082, order 8083, auth 8084.
 //
 // SEC-6 / OPS-11: X-Service-Token is for order-service only. Like nginx, the dev
 // proxy removes it from browser requests to /api/products so a client cannot
@@ -16,4 +15,6 @@ module.exports = {
   },
   '/api/cart': { target: 'http://localhost:8082', pathRewrite: { '^/api': '' } },
   '/api/orders': { target: 'http://localhost:8083', pathRewrite: { '^/api': '' } },
+  // REL-1: auth-service; /api/auth/x reaches it as /auth/x, as in nginx.conf.
+  '/api/auth': { target: 'http://localhost:8084', pathRewrite: { '^/api': '' } },
 };
