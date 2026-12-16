@@ -2,9 +2,9 @@
 
 Verdict: PASS
 
-Scope: branch `sdlc/REQ-002` at `428493b`. No running app (`sdlc env up`, minikube, kubectl and deploy.ps1 not run, per instruction). Checks are automated tests, code reading and contract comparison. Live requests, Playwright and fault injection are not run; CI or QA must confirm them.
+Scope: branch `sdlc/REQ-002` at `dc1e73f` (re-read for P1 and P2 after T20; the build and audit runs in [checks.md](checks.md) are still the ones recorded at `428493b`). No running app (`sdlc env up`, minikube, kubectl and deploy.ps1 not run, per instruction). Checks are automated tests, code reading and contract comparison. Live requests, Playwright and fault injection are not run; CI or QA must confirm them.
 
-Result: 18 of 19 ACs verified by automated tests in the real security chain (AC-1 to AC-16, AC-18, AC-19). AC-17 is CI e2e only. No AC fails. Four problems below need fixing before QA.
+Result: 18 of 19 ACs verified by automated tests in the real security chain (AC-1 to AC-16, AC-18, AC-19). AC-17 is CI e2e only. No AC fails. Of the four problems first found, P1 and P2 are fixed; two (P3, P4) still need fixing before QA. One open item (SEC-9 CVE check) awaits a human decision.
 
 ## Checks
 
@@ -23,7 +23,7 @@ Result: 18 of 19 ACs verified by automated tests in the real security chain (AC-
 | 4a Paths, methods | Compare api.md with `CartController`, `OrderController`, `ProductController`; `docs/api/openapi.yaml` | match | match; old `/cart/{user}` and `/orders/{user}` routes removed | Pass |
 | 4b Error shape and codes | Read `ApiExceptionHandler` (cart, order), `SecurityErrors`, `CheckoutException` paths | `{"error": ...}`; 400, 401, 403, 404, 405, 409, 502 as in api.md | match | Pass |
 | 4c 401 challenge | `OrderFlowTest` (`WWW-Authenticate: Bearer`), `SecurityChainTest` | header on 401 | present | Pass |
-| 4d Required field `productId` | Code: `AddItemRequest(long productId, ...)`; no test sends `{}` | `POST /cart/me/items` with `{}` gives 400 `Invalid request` (api.md schema requires it) | gives 404 `unknown product` (default 0) | Fail: P1 |
+| 4d Required field `productId` | Code: `AddItemRequest(Long productId, ...)`; `CartController.add` rejects null `productId`; `ApiErrorsTest` (lines 54-67) | `POST /cart/me/items` with `{}` or null `productId` gives 400 `Invalid request` (api.md schema requires it) | `CartController.add` returns 400 `Invalid request`; `missingProductIdIs400` and `nullProductIdIs400` cover both bodies (tests not re-run here) | Pass (read); P1 fixed by T20 |
 | 4e OpenAPI | n/a: hand-written contract (`docs/api/openapi.yaml`), not generated | n/a | n/a | n/a |
 | 5 AC-1 own cart, empty cart | `CartUserRoutesCharacterizationTest.getEmptyCartReturnsUserEmptyItemsAndZeroTotal`, `getCartPricesLinesFromProductServiceSortedByProductId` | 200, `user`, `items:[]`, `total:0` | pass | Pass |
 | 5 AC-2 change own cart | `CartUserRoutesCharacterizationTest` (post, qty, unknown product, delete item, clear), `CartIsolationTest.removeAndClearTouchOnlyTheCallersKey` | today's responses | pass | Pass |
@@ -53,10 +53,14 @@ Result: 18 of 19 ACs verified by automated tests in the real security chain (AC-
 
 ## Problems found
 
-- P1 AC-2 (api.md, POST /cart/me/items, required `productId`): `{}` with a valid token returns 404 `unknown product`, not 400 `Invalid request`. Reproduce: `POST /api/cart/me/items` with body `{}`; `AddItemRequest.productId` defaults to 0 and product lookup 404s. Fix: reject a missing `productId` with 400 and add a test in `ApiErrorsTest`.
-- P2 docs (handover, Build section, generated): link `../../rtm/REQ-002.md` points to a missing file. Reproduce: open the link from `docs/dev/REQ-002/handover.md`. Fix: generate the matrix or remove the link.
+- P1 FIXED (T20) AC-2 (api.md, POST /cart/me/items, required `productId`): `{}` used to return 404 `unknown product`. Now `productId` is required and `CartController.add` returns 400 `Invalid request`; `ApiErrorsTest` lines 54-67 cover `{}` and null `productId`.
+- P2 FIXED docs (handover, Build section): `docs/rtm/REQ-002.md` now exists, so the link resolves.
 - P3 docs (release, not an AC): `operations.md` says "Hold the PR" and `test-plan.md` says merge with REQ-003 (Q1(b)), but the recorded decision is Q1(a), merge alone with the UI broken until REQ-003. Reproduce: compare the three documents. Fix: align them or confirm (a) with the repo owner.
 - P4 docs (spec §4): says `frontend/nginx.conf` unchanged, but SEC-6 (T12) adds the `X-Service-Token` strip on `/api/products`. Reproduce: read spec §4 and `frontend/nginx.conf` lines 21-26. Fix: update the spec line.
+
+## Open items (awaiting human decision)
+
+- O1 SEC-9 CVE check not run for cart-service, order-service or product-service (`.sdlc/reviews/REQ-002-cve.md`: "not run"). The plan lists it as risk RK-3, but `specs/REQ-002.md` Decisions has no entry accepting it, so it is not an accepted gap. A person must either run `trivy fs` on each service folder (or enable Dependabot alerts) and record the result, or record explicit acceptance of RK-3 in `specs/REQ-002.md` Decisions. This verification does not record any acceptance.
 
 ## Accepted gaps (not failures)
 
