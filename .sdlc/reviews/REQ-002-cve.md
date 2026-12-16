@@ -1,12 +1,12 @@
 # REQ-002 CVE check (REL-2, SEC-9)
 
-**Result: not run.** No vulnerability scanner could be run for cart-service, order-service or product-service. No CVE findings are claimed, either way.
+**Result: not run.** No vulnerability scan was run or attempted for cart-service, order-service or product-service. No CVE findings are claimed, either way. This is not a clean result.
 
 ## Why not run
 
-- No Maven scanner is configured. The three poms and `sdlc.config.yaml` have no OWASP dependency-check, no `audit` command for the backend component (only the frontend has `npm audit`), and no other scanner.
-- Adding a scanner plugin and downloading its CVE database is outside this task. It would also change the poms and add a network dependency.
-- `mvnw.cmd dependency:list` ran. It lists versions only and reports no vulnerabilities.
+- Blocker recorded in the plan: the CVE scan needs an NVD API key and a person to run it (`docs/plan/REQ-002/README.md:52`; `docs/plan/REQ-002/test-plan.md` SEC-9 row). Neither was available to this task.
+- No scanner is configured in the repo: the three poms and `sdlc.config.yaml` have no OWASP dependency-check, and the backend component has no `audit` command (only the frontend has `npm audit`).
+- A scanner that needs no NVD key and no pom change exists (trivy, Dependabot; see Follow-up). It was not tried in this task.
 
 ## SEC-9 version check (done)
 
@@ -16,9 +16,11 @@
 | Spring Boot parent, order-service | 3.3.13 | 3.3.13 |
 | Spring Boot parent, product-service | 3.3.13 | 3.3.13 |
 
-All three services are off 3.3.5. There is no jjwt dependency. JWT validation uses nimbus-jose-jwt, pulled in by `spring-boot-starter-oauth2-resource-server`.
+Moved from 3.3.5 to 3.3.13 in cart, order and product. There is no jjwt dependency. JWT validation uses nimbus-jose-jwt, pulled in by `spring-boot-starter-oauth2-resource-server`.
 
-## Resolved runtime versions (`mvnw -f <svc>/pom.xml dependency:list`, 2026-12-15)
+## Resolved runtime versions
+
+Source: the `spring-boot-starter-parent` 3.3.13 dependency management, as seen in `mvnw -f <svc>/pom.xml dependency:list` on 2026-12-15. The raw output was not saved to a file, so treat these as unverified notes and re-run the command to confirm. They list versions only and report no vulnerabilities.
 
 Identical in all three unless noted.
 
@@ -40,6 +42,12 @@ Identical in all three unless noted.
 | cart-service only: netty-* | 4.1.122.Final |
 | cart-service only: reactor-core | 3.6.18 |
 
+## Merge-time gap and decision needed
+
+- `docs/design/REQ-002/README.md:74` and `docs/design/REQ-002/security.md:70` require the CVE check before merge. The test-plan exit criteria allow merge only with no unaccepted high or critical CVE.
+- The check has not been done, so the merge condition is **not met**. The plan lists the gap as risk RK-3 (`docs/plan/REQ-002/release-plan.md:18`, "Gate accepts gap"). That is a risk-table entry, not a recorded decision.
+- `specs/REQ-002.md` (Decisions) has no entry accepting this gap. **Acceptance is pending a human decision.** The repo owner must either (a) run a scan before merge, or (b) record in the spec Decisions that merging without a scan is accepted.
+
 ## Follow-up (RK-3 stays open)
 
-Run a scanner before release, for example OWASP dependency-check, `trivy fs`, or GitHub Dependabot alerts, against the versions above. Fix or waive any high or critical finding. Update this file with the tool, its version, the database date and the findings. Until then the release gate accepts this gap, as RK-3 states.
+Run a scanner against the versions above, ideally before merge: `trivy fs` or GitHub Dependabot alerts (no NVD key, no pom change), or OWASP dependency-check (needs the NVD key). Fix or waive any high or critical finding. Update this file with the tool, its version, the database date and the findings.
