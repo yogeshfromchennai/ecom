@@ -23,7 +23,7 @@ public class CartController {
     public record Product(long id, String name, double price, int stock, String emoji) {}
     public record CartItem(long productId, String name, String emoji, double price, int qty, double lineTotal) {}
     public record Cart(String user, List<CartItem> items, double total) {}
-    public record AddItemRequest(long productId, Integer qty) {}
+    public record AddItemRequest(Long productId, Integer qty) {}
 
     private final StringRedisTemplate redis;
     private final RestClient products;
@@ -62,6 +62,10 @@ public class CartController {
 
     @PostMapping("/me/items")
     public ResponseEntity<?> add(@AuthenticationPrincipal Jwt jwt, @RequestBody AddItemRequest req) {
+        if (req == null || req.productId() == null) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(Map.of("error", ApiExceptionHandler.INVALID_REQUEST));
+        }
         String user = jwt.getSubject();
         int qty = req.qty() == null ? 1 : req.qty();
         try {
