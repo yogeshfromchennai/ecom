@@ -69,7 +69,7 @@ Cart and order calls need `Authorization: Bearer <token>` from `POST /api/auth/l
 | `POST /api/orders/me/checkout`, `GET /api/orders/me` | user |
 | `POST /api/products/{id}/reserve` | order-service only (`X-Service-Token`); nginx strips that header, so a browser gets 401 and a user token 403 |
 
-The old `/api/cart/{user}` and `/api/orders/{user}` routes are gone (404 with a token, 401 without one). The Angular app has no login yet, so its cart and checkout stop working until REQ-003.
+The old `/api/cart/{user}` and `/api/orders/{user}` routes are gone (404 with a token, 401 without one). The Angular app has login, register and logout (REQ-003); cart and checkout need a signed-in user.
 
 Useful commands:
 ```powershell
@@ -92,6 +92,7 @@ Frontend, in `frontend/`:
 ```powershell
 npm install --no-audit --no-fund
 npx tsc --noEmit -p tsconfig.app.json
+npx ng test --watch=false
 npx ng build --configuration production
 ```
 Manual checks, minikube only: `auth-service/uat/uat.ps1` (auth UAT), `auth-service/loadtest/load-test.ps1` (load), `order-service/loadtest/load-test.ps1` (cart and checkout p95, see its README), `k8s/probe.ps1` (read-only smoke, `PROBE_TOKEN` optional), `k8s/check-manifest.ps1` (manifest rules, no cluster needed).
@@ -114,6 +115,6 @@ Export the settings first (the apps do not read `.env` files; see each `.env.exa
 - Get a token from auth on 8084, then call cart on 8082 and order on 8083 with it (`/cart/me`, `/orders/me/checkout`).
 - Then `npm install` and `npm start` in `frontend/`.
 
-Note: `npm start` proxies only `/api/products`, `/api/cart` and `/api/orders` (`frontend/proxy.conf.js`). `/api/auth` is not proxied yet, so call auth on port 8084 directly, or use the minikube gateway. The proxy sends no token, so cart and orders in the UI fail until REQ-003.
+Note: `npm start` proxies `/api/products`, `/api/cart`, `/api/orders` and `/api/auth` (`frontend/proxy.conf.js`); `/api/auth` goes to auth-service on local port 8084, so start it there for register, login and logout in the UI. Without auth-service running, login and register show an error.
 
 Products and orders are held in memory (reset on restart). Carts and users persist in Redis.
